@@ -18,10 +18,11 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | `scripts/ject-cert` | Let's Encrypt 발급·갱신(webroot), 갱신 시에만 Nginx 재적용 |
 | `scripts/ject-domain` | 서비스 주소 확인(`show`)·발급 시험(`check`)·전환(`switch`). 옛 이름은 남긴다 |
 | `scripts/render-nginx.sh` | 인증서 유무에 따라 Nginx 설정 생성. 관리 경로(/actuator 등) 차단, 쿼리 문자열 없는 JSON 접근 로그 |
+| `scripts/ject-release` | 개발 VM의 release(시험) 환경 켜기·끄기(`up`·`down`·`status`) |
 | `scripts/ject-user` | 개발자 계정 추가·잠금(공개키 검사, 개인키 거부) |
 | `scripts/ject-deploy-gate` | `deploy` 계정의 SSH 강제 명령. `ject-deploy deploy|rollback|status <이 VM의 환경> ...`만 검사 후 sudo로 실행(셸·포워딩·주입 불가) |
 | `scripts/ject-deploy-key` | 환경별 CI 배포 공개키를 `deploy` 계정에 등록(`from="<Bastion IP>",restrict,command="ject-deploy-gate"`) |
-| `compose/` | `prod-edge`(Nginx·Certbot), `prod-app`(앱), `prod-data`(PostgreSQL 17.11·Redis 7.4.11), `dev-*`(개발 앱·DB·게이트웨이) |
+| `compose/` | `prod-edge`(Nginx·Certbot), `prod-app`(앱), `prod-data`(PostgreSQL 17.11·Redis 7.4.11), `dev-*`(개발 앱·DB·게이트웨이), `release`(시험 환경) |
 | `systemd/` | 백업·복원 시험·인증서 갱신 타이머, 백업 결과 지표(`ject-backup-metrics`), 알림 중계(`ject-alert-relay`), Grafana·개발 VM 응답 확인(`ject-obs-watch`), OCI 알람의 Discord 전달(`ject-oci-alarm-watch`) |
 | `oci/monitoring.tf` | 알림 주제 `ject-alerts`·이메일 구독, VM 응답 없음(3)·메모리 90% 알람, 개발 VM의 발행 권한 |
 | `observability/` | Prometheus·Loki·Alloy(공통·앱·관측) 설정, obs-gateway(쓰기 전용), 알림 중계기, Grafana 프로비저닝(`grafana/generate.py`로 규칙·대시보드 생성) |
@@ -38,7 +39,7 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | --- | --- | --- | --- | --- |
 | `ject-prod-app` | `ject-prod-app` | 공개(예약 공인 IP) | `ject-edge`(Nginx·Certbot), `ject-prod`(be, fe) | 80, 443 |
 | `ject-prod-data` | `ject-prod-data` | 사설 | `ject-prod-data`(PostgreSQL, Redis), 백업 타이머 | 없음. 5432·6379는 운영 앱 NSG에서만 |
-| `ject-dev-obs` | `ject-dev` | 사설 | `ject-dev-gateway`(Nginx :8080), `ject-dev`(be, fe), `ject-dev-data`, `ject-obs`(모니터링) | 없음. 8080은 운영 앱 NSG에서만 |
+| `ject-dev-obs` | `ject-dev` | 사설 | `ject-dev-gateway`(Nginx :8080), `ject-dev`(be, fe), `ject-dev-data`, `ject-obs`(모니터링), `ject-release`(필요할 때만) | 없음. 8080은 운영 앱 NSG에서만 |
 
 모든 VM에 수집기 `ject-agent`(Node Exporter·Alloy)가 돈다. 서버 도구(`ject-deploy`, `ject-user` 등)는 `/opt/ject/bin`에 있고 `/usr/local/sbin`에 링크돼 있어 `sudo ject-deploy status prod`처럼 쓴다.
 
@@ -59,6 +60,22 @@ sshd는 키 로그인만, `AllowGroups ject-admins deploy`, `MaxAuthTries 3`.
 7. 서비스 주소: DNS A 레코드(운영 이름, `dev.` 개발 이름) → 운영 앱 VM `sudo ject-domain check <운영 이름>`(스테이징 발급 시험) → 운영 앱 VM `sudo ject-domain switch <운영 이름>` → 개발 VM `sudo ject-domain switch <운영 이름>`.
    새 이름이 대표가 되고 옛 이름은 인증서·Nginx에 남아 옛 주소로 빌드한 앱도 계속 동작한다. 운영 앱 VM은 `edge.env`·인증서·`prod-be-auth.env`의 기준 주소를, 개발 VM은 `dev-be-auth.env`의 기준 주소와 외부 감시 주소(`obs.env`)를 바꾸고 BE를 같은 이미지로 다시 띄운다. 지금 값은 `sudo ject-domain show`.
 8. 백업: `systemctl start ject-pg-backup` → `ject-pg-restore-test latest` 성공 확인.
+
+## release 환경
+
+개발 서버와 데이터를 나눠 시험할 때 쓰는 BE·DB·Redis 한 벌이다. 평소에는 꺼 두고 개발 VM에서 켜고 끈다.
+
+```sh
+sudo ject-release up                      # 지금 개발 BE 이미지로 켠다(약 1분 30초)
+sudo ject-release up ghcr.io/ject-study/ject-be@sha256:<digest>   # 이미지를 골라 켠다
+sudo ject-release down                    # 끈다. DB·Redis 데이터는 /srv/ject/release에 남는다
+sudo ject-release status
+```
+
+- 주소는 `https://release.jectbillit.duckdns.org`(옛 이름 `release.129-154-53-38.sslip.io`)다. 꺼져 있으면 503 JSON을 돌려준다.
+- 운영 앱 VM `edge.env`의 `RELEASE_DOMAIN` 이름을 인증서와 운영 Nginx에 넣어 개발 게이트웨이로 보내고, 개발 게이트웨이는 `release.`으로 시작하는 이름을 `release-be`로 보낸다. 이름을 바꾸면 `edge.env`를 고치고 `ject-cert issue`.
+- DB(`ject_release`)·Redis 비밀번호는 처음 켤 때 만든다. 소셜 로그인 값은 개발과 같고, 초대·약관 링크만 release 주소로 바꾼다. Swagger는 개발과 같은 Basic 인증이다.
+- 메모리는 켰을 때 약 500MB를 쓴다(BE 1GB·DB 384MB·Redis 96MB 한도, BE CPU 0.5). 자동 배포와 지표·경보는 연결하지 않았다.
 
 ## 모니터링
 

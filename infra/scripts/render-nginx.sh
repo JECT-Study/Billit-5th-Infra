@@ -2,7 +2,7 @@
 # Nginx 설정 생성 (멱등). 인증서가 있으면 HTTPS 서버 블록을, 없으면 HTTP만 만든다.
 #   운영 앱 VM: render-nginx.sh edge   (환경: /srv/ject/app/edge.env)
 #   개발 VM:   render-nginx.sh dev-gateway   (DEV_FE_UPSTREAM이 비면 /etc/ject/deploy.conf 값)
-# edge.env 변수: PROD_DOMAIN(선택), DEV_DOMAIN(선택), DEV_UPSTREAM(개발 VM 사설IP:8080)
+# edge.env 변수: PROD_DOMAIN(선택), DEV_DOMAIN(선택), DEV_UPSTREAM(개발 VM 사설IP:8080), RELEASE_DOMAIN(선택, 개발 게이트웨이로 보냄)
 #   PROD_DOMAIN·DEV_DOMAIN에는 이름을 공백으로 여러 개 쓸 수 있다(첫 이름이 대표, 뒤는 옛 이름 유지용).
 set -euo pipefail
 MODE="${1:?edge|dev-gateway}"
@@ -133,7 +133,7 @@ case "$MODE" in
 edge)
   ENV_FILE=/srv/ject/app/edge.env
   [ -f "$ENV_FILE" ] && . "$ENV_FILE"
-  PROD_DOMAIN="${PROD_DOMAIN:-}"; DEV_DOMAIN="${DEV_DOMAIN:-}"; DEV_UPSTREAM="${DEV_UPSTREAM:-}"
+  PROD_DOMAIN="${PROD_DOMAIN:-}"; DEV_DOMAIN="${DEV_DOMAIN:-}"; DEV_UPSTREAM="${DEV_UPSTREAM:-}"; RELEASE_DOMAIN="${RELEASE_DOMAIN:-}"
   CERT_NAME="${CERT_NAME:-ject}"
   OUT=/srv/ject/app/nginx
   install -d "$OUT/conf.d"
@@ -174,7 +174,7 @@ EOF
 server {
     listen 443 ssl;
     http2 on;
-    server_name $DEV_DOMAIN;
+    server_name $DEV_DOMAIN $RELEASE_DOMAIN;
 $(tls_block "$CERT_NAME")
 $common_headers
     add_header X-Robots-Tag "noindex, nofollow" always;
@@ -197,7 +197,7 @@ EOF
     fi
   } > "$OUT/conf.d/ject.conf.new"
   swap_and_test "$OUT/conf.d/ject.conf" ject-edge-nginx-1
-  echo "rendered edge (https=$have_cert prod=${PROD_DOMAIN:-none} dev=${DEV_DOMAIN:-none})"
+  echo "rendered edge (https=$have_cert prod=${PROD_DOMAIN:-none} dev=${DEV_DOMAIN:-none} release=${RELEASE_DOMAIN:-none})"
   ;;
 dev-gateway)
   # 손으로 다시 생성해도 / 가 BE로 바뀌지 않게 배포 설정(ject-deploy가 읽는 값)을 쓴다.
@@ -215,6 +215,18 @@ server {
 $common_headers
     location = /nginx-health { access_log off; return 200 "ok\n"; }
 $(app_locations "be:8080" "${DEV_FE_UPSTREAM:-}" dev)
+}
+# release 시험 환경(ject-release). 꺼져 있으면 release-be 이름을 못 찾아 502가 나므로 안내 JSON으로 바꾼다.
+server {
+    listen 8080;
+    server_name ~^release\.;
+$common_headers
+    error_page 502 504 = @release_off;
+    location @release_off {
+        default_type application/json;
+        return 503 '{"code":"COMMON_SERVICE_UNAVAILABLE","message":"release 서버가 꺼져 있습니다.","errors":null}';
+    }
+$(app_locations "release-be:8080" "" dev)
 }
 EOF
   } > "$OUT/conf.d/dev.conf.new"

@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# 개발 VM의 release(시험) 환경을 켜고 끈다. root(sudo)로 실행한다.
+#   ject-release up [image@sha256:...]   켠다. 이미지를 빼면 지금 개발 BE 이미지를 쓴다
+#   ject-release down                    끈다. DB·Redis 데이터(/srv/ject/release)는 남는다
+#   ject-release status
+# 주소는 개발 주소의 dev.를 release.로 바꾼 이름이다(예: release.jectbillit.duckdns.org).
+# 운영 Nginx의 RELEASE_DOMAIN과 인증서에 그 이름이 있어야 밖에서 열린다(README 「release 환경」).
+set -euo pipefail
+umask 077
+
+COMPOSE=/opt/ject/compose/release.yaml
+STATE=/srv/ject/release
+S=/srv/ject/secrets
+GATEWAY=ject-dev-gateway-nginx-1
+
+die() { echo "ject-release: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "root(sudo)로 실행해야 한다"
+[ "$(cat /etc/ject/role 2>/dev/null)" = dev ] || die "개발 VM에서 실행한다"
+[ -f "$COMPOSE" ] || die "$COMPOSE 없음"
+# shellcheck disable=SC1091
+. /etc/ject/deploy.conf
+# shellcheck disable=SC1091
+. /etc/ject/host.env
+
+compose() { docker compose -p ject-release -f "$COMPOSE" --env-file "$STATE/release.env" "$@"; }
+gen() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-40; }
+mk() {   # 파일 소유자 — 있으면 그대로 둔다
+  [ -s "$S/$1" ] || printf '%s' "$(gen)" > "$S/$1"
+  chown "$2:$2" "$S/$1"; chmod 0400 "$S/$1"
+}
+
+prepare_secrets() {
+  mk release_pg_admin_password 999
+  mk release_pg_app_password 999
+  mk release_redis_password 999
+  if [ ! -s "$S/release-redis.conf" ]; then
+    cat > "$S/release-redis.conf" <<EOF
+bind 0.0.0.0
+protected-mode yes
+port 6379
+requirepass $(cat "$S/release_redis_password")
+appendonly yes
+appendfsync everysec
+maxmemory 64mb
+maxmemory-policy allkeys-lru
+dir /data
+EOF
+  fi
+  chown 999:999 "$S/release-redis.conf"; chmod 0400 "$S/release-redis.conf"
+  local pg redis
+  pg="$(cat "$S/release_pg_app_password")"; redis="$(cat "$S/release_redis_password")"
+  cat > "$S/release-be.env" <<EOF
+DB_HOST=release-db
+DB_PORT=5432
+DB_NAME=ject_release
+DB_USER=ject_release_app
+DB_URL=jdbc:postgresql://release-db:5432/ject_release
+DB_USERNAME=ject_release_app
+DB_PASSWORD=$pg
+SPRING_DATASOURCE_URL=jdbc:postgresql://release-db:5432/ject_release
+SPRING_DATASOURCE_USERNAME=ject_release_app
+SPRING_DATASOURCE_PASSWORD=$pg
+REDIS_HOST=release-redis
+REDIS_PORT=6379
+REDIS_USERNAME=default
+REDIS_PASSWORD=$redis
+REDIS_SSL_ENABLED=false
+EOF
+  # 소셜 로그인 값은 개발과 같게 쓰고, 초대·약관 링크만 release 주소로 바꾼다. 개발 값이 바뀌면 다음 up에서 따라간다.
+  sed -E 's#^((POLICY_CONTENT_BASE_URL|TRIP_INVITATION_BASE_URL)=https?://)dev\.#\1release.#' \
+    "$S/dev-be-auth.env" > "$S/release-be-auth.env"
+  chmod 0400 "$S/release-be.env" "$S/release-be-auth.env"
+}
+
+pick_image() {   # 인자 이미지 또는 지금 개발 BE 이미지
+  local img="${1:-}"
+  [ -n "$img" ] || img="$(sed -n 's/^JECT_BE_IMAGE=//p' /srv/ject/dev/release.env | tail -n 1)"
+  [[ "$img" =~ ^[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || die "digest 고정 이미지가 아니다: '$img'"
+  [[ "$img" == "$ALLOWED_IMAGE_PREFIX"* ]] || die "허용하지 않은 이미지: $img"
+  echo "$img"
+}
+
+case "${1:-}" in
+up)
+  IMG="$(pick_image "${2:-}")"
+  install -d -m 0750 "$STATE"
+  install -d -m 0700 -o 999 -g 999 "$STATE/postgres" "$STATE/redis"
+  prepare_secrets
+  echo "JECT_BE_IMAGE=$IMG" > "$STATE/release.env"
+  docker image inspect "$IMG" >/dev/null 2>&1 || docker pull -q "$IMG" >/dev/null || die "이미지 pull 실패: $IMG"
+  compose up -d --wait --wait-timeout 300
+  for _ in $(seq 1 60); do
+    if docker exec "$GATEWAY" wget -q -T 3 -O /dev/null http://release-be:8080/readyz; then
+      echo "release 켜짐: $IMG"; exit 0
+    fi
+    sleep 3
+  done
+  die "release-be가 준비되지 않았다(docker logs ject-release-release-be-1)" ;;
+down|status)
+  [ -f "$STATE/release.env" ] || die "켠 적이 없다(sudo ject-release up)" ;;&
+down)
+  compose down
+  echo "release 꺼짐(데이터는 $STATE에 남음)" ;;
+status)
+  cat "$STATE/release.env"
+  compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}' ;;
+*) die "사용법: ject-release up [image@sha256:...] | down | status" ;;
+esac

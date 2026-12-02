@@ -75,7 +75,7 @@ container_urls() {   # 컨테이너 이름
 show() {
   case "$ROLE" in
   prod-app)
-    grep -E '^(PROD|DEV)_DOMAIN=' "$EDGE_ENV"
+    grep -E '^(PROD|DEV|RELEASE)_DOMAIN=' "$EDGE_ENV"
     openssl x509 -in "/srv/ject/certs/live/ject/fullchain.pem" -noout -ext subjectAltName -enddate | sed 's/^ */  /'
     grep -E "^($AUTH_URL_KEYS)=" /srv/ject/secrets/prod-be-auth.env || true
     container_urls ject-prod-be-1 ;;

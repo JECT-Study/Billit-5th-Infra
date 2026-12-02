@@ -85,7 +85,8 @@ dev)
   install_obs_watch
   install -m 0755 "$SRC/scripts/ject-deploy" "$SRC/scripts/ject-deploy-gate" "$SRC/scripts/ject-deploy-key" /opt/ject/bin/
   install -m 0755 "$SRC/scripts/ject-domain" /opt/ject/bin/
-  install -m 0644 "$SRC/compose/dev-data.yaml" "$SRC/compose/dev-app.yaml" "$SRC/compose/dev-gateway.yaml" /opt/ject/compose/
+  install -m 0644 "$SRC/compose/dev-data.yaml" "$SRC/compose/dev-app.yaml" "$SRC/compose/dev-gateway.yaml" "$SRC/compose/release.yaml" /opt/ject/compose/
+  install -m 0755 "$SRC/scripts/ject-release" /opt/ject/bin/
   install -m 0755 "$SRC/compose/initdb/10-app-role.sh" /opt/ject/compose/initdb/
   docker network inspect ject-dev-net >/dev/null 2>&1 || docker network create ject-dev-net >/dev/null
   install -d /srv/ject/dev/nginx/conf.d

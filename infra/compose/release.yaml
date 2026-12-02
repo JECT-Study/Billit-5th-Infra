@@ -1,0 +1,89 @@
+# 개발 VM의 release(시험) 환경. 필요할 때만 `sudo ject-release up`으로 켜고 `down`으로 끈다.
+# 개발 DB·Redis와 데이터·비밀번호를 나눈다. 이미지 참조와 비밀값은 ject-release가 만든다.
+# 개발 게이트웨이가 release.* 이름으로 온 요청을 release-be로 보내므로 같은 ject-dev-net을 쓰고,
+# 개발 서비스(be, postgres, redis)와 이름이 겹치지 않게 release- 접두어를 붙인다.
+name: ject-release
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  release-db:
+    image: postgres:17.11-bookworm
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 384m
+    environment:
+      POSTGRES_USER: ject_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_admin_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      APP_DB: ject_release
+      APP_ROLE: ject_release_app
+      TZ: Asia/Seoul
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30", "-c", "timezone=Asia/Seoul"]
+    secrets: [pg_admin_password, pg_app_password]
+    volumes:
+      - /srv/ject/release/postgres:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    networks: [ject-dev-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ject_admin -d postgres -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging: *logging
+
+  release-redis:
+    image: redis:7.4.11-alpine
+    restart: unless-stopped
+    mem_limit: 96m
+    command: ["redis-server", "/run/secrets/redis_conf"]
+    secrets: [redis_conf, redis_password]
+    volumes:
+      - /srv/ject/release/redis:/data
+    networks: [ject-dev-net]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging: *logging
+
+  release-be:
+    image: ${JECT_BE_IMAGE:?}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 1024m
+    cpus: 0.50
+    depends_on:
+      release-db: { condition: service_healthy }
+      release-redis: { condition: service_healthy }
+    env_file:
+      - /srv/ject/secrets/release-be.env
+      - /srv/ject/secrets/release-be-auth.env
+    environment:
+      APP_ENV: release
+      SPRING_PROFILES_ACTIVE: dev
+      PORT: "8080"
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError"
+    networks: [ject-dev-net]
+    logging: *logging
+
+secrets:
+  pg_admin_password:
+    file: /srv/ject/secrets/release_pg_admin_password
+  pg_app_password:
+    file: /srv/ject/secrets/release_pg_app_password
+  redis_conf:
+    file: /srv/ject/secrets/release-redis.conf
+  redis_password:
+    file: /srv/ject/secrets/release_redis_password
+
+networks:
+  ject-dev-net:
+    name: ject-dev-net
+    external: true
