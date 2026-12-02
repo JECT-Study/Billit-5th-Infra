@@ -46,6 +46,7 @@ services:
       PROBE_PROD_URL: ${PROBE_PROD_URL:-}
       PROBE_DEV_URL: ${PROBE_DEV_URL:-}
       PROBE_DEV_FE_URL: ${PROBE_DEV_FE_URL:-}
+      PROBE_RELEASE_URL: ${PROBE_RELEASE_URL:-}
     secrets: [obs_push_password]
     volumes:
       - /etc/ject/alloy:/etc/alloy:ro

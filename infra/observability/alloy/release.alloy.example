@@ -1,0 +1,25 @@
+// release 시험 환경(ject-release)용. 개발 VM에만 release.alloy로 설치한다.
+// PROBE_RELEASE_URL에는 release HTTPS /readyz 주소를 지정한다. 꺼져 있을 때의 실패는 경보 규칙이 거른다.
+prometheus.exporter.blackbox "release" {
+  config = "{ modules: { https_ready: { prober: http, timeout: 10s, http: { valid_status_codes: [200], fail_if_not_ssl: true, no_follow_redirects: true, preferred_ip_protocol: ip4 } } } }"
+  target {
+    name    = "release"
+    address = sys.env("PROBE_RELEASE_URL")
+    module  = "https_ready"
+  }
+}
+
+discovery.relabel "release" {
+  targets = prometheus.exporter.blackbox.release.targets
+  rule {
+    target_label = "target"
+    replacement  = "release"
+  }
+}
+
+prometheus.scrape "release" {
+  targets         = discovery.relabel.release.output
+  scrape_interval = "60s"
+  scrape_timeout  = "15s"
+  forward_to      = [prometheus.relabel.host.receiver]
+}

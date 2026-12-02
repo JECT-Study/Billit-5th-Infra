@@ -75,7 +75,10 @@ sudo ject-release status
 - 주소는 `https://release.jectbillit.duckdns.org`(옛 이름 `release.129-154-53-38.sslip.io`)다. 꺼져 있으면 503 JSON을 돌려준다.
 - 운영 앱 VM `edge.env`의 `RELEASE_DOMAIN` 이름을 인증서와 운영 Nginx에 넣어 개발 게이트웨이로 보내고, 개발 게이트웨이는 `release.`으로 시작하는 이름을 `release-be`로 보낸다. 이름을 바꾸면 `edge.env`를 고치고 `ject-cert issue`.
 - DB(`ject_release`)·Redis 비밀번호는 처음 켤 때 만든다. 소셜 로그인 값은 개발과 같고, 초대·약관 링크만 release 주소로 바꾼다. Swagger는 개발과 같은 Basic 인증이다.
-- 메모리는 켰을 때 약 500MB를 쓴다(BE 1GB·DB 384MB·Redis 96MB 한도, BE CPU 0.5). 자동 배포와 지표·경보는 연결하지 않았다.
+- 메모리는 켰을 때 약 500MB를 쓴다(BE 1GB·DB 384MB·Redis 96MB 한도, BE CPU 0.5).
+- 감시: `ject-release`가 켜고 끌 때 Node Exporter textfile 지표 `ject_release_enabled`(1·0)를 쓰고, Alloy가 매분 release HTTPS `/readyz`를 검사한다. 켜져 있는데 3분 넘게 실패하면 경보 `ject-release-probe-fail`(warning)이 기존 팀 경로로 간다. 꺼져 있을 때는 울리지 않는다. 설치는 [경보 런북](observability/ALERT-RUNBOOK.md#release-환경-감시).
+- 컨테이너 로그는 기존 수집기가 Loki로 모은다(`service_name`이 `release-be`·`release-db`·`release-redis`).
+- 자동 배포는 하지 않는다. 켤 때 고른 이미지(기본은 지금 개발 BE 이미지)로 뜬다.
 
 ## 모니터링
 

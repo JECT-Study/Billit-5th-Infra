@@ -76,3 +76,15 @@ BE `/readyz`가 성공해도 FE가 정상이라는 뜻은 아니다. 개발 FE�
 검사는 매분 HTTPS 200, 리디렉션 없음, `ok` 본문을 요구한다. 실패·지표 누락·180초 이상 오래된 표본이 3분 지속되면 기존 팀 장애 경로로 알린다. FE 컨테이너 상태와 웹 라우팅을 먼저 확인한다. 이 검사는 로그인·업로드·정산 업무 E2E가 아니다.
 
 FE를 아직 배포하지 않은 환경에는 이 파일과 경보를 설치하지 않는다. 제거할 때는 해당 경보 UID `ject-fe-probe-fail`도 명시적으로 제거하고, 다른 관측 규칙은 보존한다. [응답 본문 검사 공식 설정](https://github.com/prometheus/blackbox_exporter/blob/master/CONFIGURATION.md).
+
+## release 환경 감시
+
+release 시험 환경([README](../README.md#release-환경))은 평소 꺼 두므로, 켜져 있을 때만 접속 실패를 알린다.
+
+- `alloy/release.alloy.example` → 개발 VM의 `/etc/ject/alloy/release.alloy`.
+- `/etc/ject/obs.env`의 `PROBE_RELEASE_URL` → release HTTPS `/readyz` 주소. `compose/agent.yaml`이 같은 환경변수를 Alloy에 넘긴다.
+- `grafana/release-alerts.py`가 출력하는 JSON → `/etc/ject/grafana/provisioning/alerting/release-rules.yaml`.
+
+`ject-release`가 켤 때 `ject_release_enabled 1`, 끌 때 `0`을 `/var/lib/ject/textfile/ject_release.prom`에 쓴다. 경보 값은 「검사 성공(180초 이내 표본) + 꺼짐」이라 켜져 있고 검사가 실패하거나 표본이 없을 때만 0이 된다. 0이 3분 이어지면 `ject-release-probe-fail`(warning)을 보낸다.
+
+2026-12-02 개발 VM에서 켜짐·정상 1, `release-be` 중지 뒤 0, 끈 뒤 1을 확인했고, 3분 전에 되돌려 실제 경보는 보내지 않았다. 제거할 때는 Alloy 파일, `PROBE_RELEASE_URL`, 경보 UID `ject-release-probe-fail`을 함께 지운다.

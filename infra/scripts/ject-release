@@ -22,6 +22,13 @@ die() { echo "ject-release: $*" >&2; exit 1; }
 # shellcheck disable=SC1091
 . /etc/ject/host.env
 
+# 켜짐 여부를 Node Exporter textfile 지표로 남긴다. 경보는 켜져 있을 때만 접속 실패를 알린다.
+mark() {   # 1|0
+  local d=/var/lib/ject/textfile
+  install -d -m 0755 "$d"
+  printf '# HELP ject_release_enabled release 시험 환경을 켰으면 1\n# TYPE ject_release_enabled gauge\nject_release_enabled %s\n' "$1" > "$d/ject_release.prom.tmp"
+  chmod 0644 "$d/ject_release.prom.tmp"; mv "$d/ject_release.prom.tmp" "$d/ject_release.prom"
+}
 compose() { docker compose -p ject-release -f "$COMPOSE" --env-file "$STATE/release.env" "$@"; }
 gen() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-40; }
 mk() {   # 파일 소유자 — 있으면 그대로 둔다
@@ -91,7 +98,7 @@ up)
   compose up -d --wait --wait-timeout 300
   for _ in $(seq 1 60); do
     if docker exec "$GATEWAY" wget -q -T 3 -O /dev/null http://release-be:8080/readyz; then
-      echo "release 켜짐: $IMG"; exit 0
+      mark 1; echo "release 켜짐: $IMG"; exit 0
     fi
     sleep 3
   done
@@ -100,6 +107,7 @@ down|status)
   [ -f "$STATE/release.env" ] || die "켠 적이 없다(sudo ject-release up)" ;;&
 down)
   compose down
+  mark 0
   echo "release 꺼짐(데이터는 $STATE에 남음)" ;;
 status)
   cat "$STATE/release.env"

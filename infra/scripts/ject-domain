@@ -103,6 +103,7 @@ switch_prod_app() {   # 운영 이름, 개발 이름
   . "$EDGE_ENV"
   set_var "$EDGE_ENV" PROD_DOMAIN "\"$(prepend_name "$1" "${PROD_DOMAIN:-}")\""
   set_var "$EDGE_ENV" DEV_DOMAIN "\"$(prepend_name "$2" "${DEV_DOMAIN:-}")\""
+  [ -z "${RELEASE_DOMAIN:-}" ] || set_var "$EDGE_ENV" RELEASE_DOMAIN "\"$(prepend_name "release.$1" "$RELEASE_DOMAIN")\""
   if ! /opt/ject/bin/ject-cert issue; then
     cp -p "$BACKUP_DIR/edge.env" "$EDGE_ENV"
     die "인증서 발급 실패: edge.env를 되돌렸다(Nginx 설정은 그대로)"
@@ -111,7 +112,7 @@ switch_prod_app() {   # 운영 이름, 개발 이름
   redeploy_be prod /srv/ject/app || rc=1
   # shellcheck disable=SC1090
   . "$EDGE_ENV"
-  for n in $PROD_DOMAIN $DEV_DOMAIN; do
+  for n in $PROD_DOMAIN $DEV_DOMAIN ${RELEASE_DOMAIN:-}; do
     echo "https://$n/readyz $(http_code --resolve "$n:443:127.0.0.1" "https://$n/readyz")"
   done
   return $rc
@@ -123,6 +124,7 @@ switch_dev() {   # 운영 이름, 개발 이름
   set_url_host "$auth" "$AUTH_URL_KEYS" "$2"
   set_url_host "$OBS_ENV" PROBE_PROD_URL "$1"
   set_url_host "$OBS_ENV" 'PROBE_DEV_URL|PROBE_DEV_FE_URL' "$2"
+  set_url_host "$OBS_ENV" PROBE_RELEASE_URL "release.$1"
   redeploy_be dev /srv/ject/dev || rc=1
   recreate_alloy || rc=1
   sed -n -E 's/^PROBE_[A-Z_]*URL=(https?:.*)/\1/p' "$OBS_ENV" | while read -r url; do
