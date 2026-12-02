@@ -8,7 +8,7 @@ Billit의 OCI 서버 구성과 공통 배포 워크플로를 관리합니다.
 | --- | --- |
 | 운영 앱 (`ject-prod-app`) | Nginx, 백엔드, 웹 배포 환경 |
 | 운영 데이터 (`ject-prod-data`) | PostgreSQL 17, Redis 7.4, DB 백업 |
-| 개발 (`ject-dev`) | 개발 앱·DB, Prometheus·Loki·Grafana |
+| 개발 (`ject-dev`) | 개발 앱·DB, Prometheus·Loki·Grafana, release 시험 환경(필요할 때만) |
 
 서버는 각각 OCI Ampere A1 1 OCPU, 메모리 6GB, 디스크 50GB를 사용합니다.
 개발 서버에는 BE·FE 앱이 자동으로 배포되고 있으며, 운영 서버 첫 배포는 준비 중입니다.
@@ -42,6 +42,7 @@ Billit의 OCI 서버 구성과 공통 배포 워크플로를 관리합니다.
 
 - [서버 구성과 운영](infra/README.md)
 - [서버·DB 접속](infra/access/README.md)
+- [release 서버 사용법과 문제 조치](infra/RELEASE.md)
 - [앱 배포 연결](infra/github-workflows/README.md)
 - [백엔드 저장소](https://github.com/JECT-Study/Billit-5th-Server)
 - [프론트엔드 저장소](https://github.com/JECT-Study/Billit-5th-Client)

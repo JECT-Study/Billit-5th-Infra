@@ -2,6 +2,8 @@
 # 개발 DB·Redis와 데이터·비밀번호를 나눈다. 이미지 참조와 비밀값은 ject-release가 만든다.
 # 개발 게이트웨이가 release.* 이름으로 온 요청을 release-be로 보내므로 같은 ject-dev-net을 쓰고,
 # 개발 서비스(be, postgres, redis)와 이름이 겹치지 않게 release- 접두어를 붙인다.
+# 개발 VM은 CPU 1개다. release 전체 CPU를 0.85로 묶고 cpu_shares를 낮춰(기본 1024의 1/4),
+# 부하 시험 중에도 CPU가 모자라면 개발 앱·DB·모니터링이 먼저 받게 한다.
 name: ject-release
 
 x-logging: &logging
@@ -14,6 +16,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 384m
+    cpus: 0.25
+    cpu_shares: 256
     environment:
       POSTGRES_USER: ject_admin
       POSTGRES_DB: postgres
@@ -40,6 +44,8 @@ services:
     image: redis:7.4.11-alpine
     restart: unless-stopped
     mem_limit: 96m
+    cpus: 0.10
+    cpu_shares: 256
     command: ["redis-server", "/run/secrets/redis_conf"]
     secrets: [redis_conf, redis_password]
     volumes:
@@ -58,6 +64,7 @@ services:
     stop_grace_period: 30s
     mem_limit: 1024m
     cpus: 0.50
+    cpu_shares: 256
     depends_on:
       release-db: { condition: service_healthy }
       release-redis: { condition: service_healthy }

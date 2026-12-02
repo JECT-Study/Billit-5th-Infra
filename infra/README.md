@@ -64,18 +64,20 @@ sshd는 키 로그인만, `AllowGroups ject-admins deploy`, `MaxAuthTries 3`.
 ## release 환경
 
 개발 서버와 데이터를 나눠 시험할 때 쓰는 BE·DB·Redis 한 벌이다. 평소에는 꺼 두고 개발 VM에서 켜고 끈다.
+팀원용 사용법과 문제가 생겼을 때의 조치는 [release 서버](RELEASE.md)에 있다.
 
 ```sh
 sudo ject-release up                      # 지금 개발 BE 이미지로 켠다(약 1분 30초)
 sudo ject-release up ghcr.io/ject-study/ject-be@sha256:<digest>   # 이미지를 골라 켠다
 sudo ject-release down                    # 끈다. DB·Redis 데이터는 /srv/ject/release에 남는다
 sudo ject-release status
+sudo ject-release reset                   # 끄고 release 데이터를 지운다
 ```
 
 - 주소는 `https://release.jectbillit.duckdns.org`(옛 이름 `release.129-154-53-38.sslip.io`)다. 꺼져 있으면 503 JSON을 돌려준다.
 - 운영 앱 VM `edge.env`의 `RELEASE_DOMAIN` 이름을 인증서와 운영 Nginx에 넣어 개발 게이트웨이로 보내고, 개발 게이트웨이는 `release.`으로 시작하는 이름을 `release-be`로 보낸다. 이름을 바꾸면 `edge.env`를 고치고 `ject-cert issue`.
 - DB(`ject_release`)·Redis 비밀번호는 처음 켤 때 만든다. 소셜 로그인 값은 개발과 같고, 초대·약관 링크만 release 주소로 바꾼다. Swagger는 개발과 같은 Basic 인증이다.
-- 메모리는 켰을 때 약 500MB를 쓴다(BE 1GB·DB 384MB·Redis 96MB 한도, BE CPU 0.5).
+- 메모리는 켰을 때 약 500MB를 쓴다(BE 1GB·DB 384MB·Redis 96MB 한도). CPU는 BE 0.5·DB 0.25·Redis 0.1로 묶고 `cpu_shares` 256으로 개발보다 우선순위를 낮췄다.
 - 감시: `ject-release`가 켜고 끌 때 Node Exporter textfile 지표 `ject_release_enabled`(1·0)를 쓰고, Alloy가 매분 release HTTPS `/readyz`를 검사한다. 켜져 있는데 3분 넘게 실패하면 경보 `ject-release-probe-fail`(warning)이 기존 팀 경로로 간다. 꺼져 있을 때는 울리지 않는다. 설치는 [경보 런북](observability/ALERT-RUNBOOK.md#release-환경-감시).
 - 컨테이너 로그는 기존 수집기가 Loki로 모은다(`service_name`이 `release-be`·`release-db`·`release-redis`).
 - 자동 배포는 하지 않는다. 켤 때 고른 이미지(기본은 지금 개발 BE 이미지)로 뜬다.

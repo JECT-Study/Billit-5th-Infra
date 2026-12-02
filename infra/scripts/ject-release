@@ -3,6 +3,7 @@
 #   ject-release up [image@sha256:...]   켠다. 이미지를 빼면 지금 개발 BE 이미지를 쓴다
 #   ject-release down                    끈다. DB·Redis 데이터(/srv/ject/release)는 남는다
 #   ject-release status
+#   ject-release reset                   끄고 release DB·Redis 데이터를 지운다(다음 up에서 빈 DB로 시작)
 # 주소는 개발 주소의 dev.를 release.로 바꾼 이름이다(예: release.jectbillit.duckdns.org).
 # 운영 Nginx의 RELEASE_DOMAIN과 인증서에 그 이름이 있어야 밖에서 열린다(README 「release 환경」).
 set -euo pipefail
@@ -103,14 +104,19 @@ up)
     sleep 3
   done
   die "release-be가 준비되지 않았다(docker logs ject-release-release-be-1)" ;;
-down|status)
+down|status|reset)
   [ -f "$STATE/release.env" ] || die "켠 적이 없다(sudo ject-release up)" ;;&
 down)
   compose down
   mark 0
   echo "release 꺼짐(데이터는 $STATE에 남음)" ;;
+reset)
+  compose down
+  mark 0
+  rm -rf "$STATE/postgres" "$STATE/redis"
+  echo "release 데이터 삭제(다음 up에서 빈 DB로 시작)" ;;
 status)
   cat "$STATE/release.env"
   compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}' ;;
-*) die "사용법: ject-release up [image@sha256:...] | down | status" ;;
+*) die "사용법: ject-release up [image@sha256:...] | down | status | reset" ;;
 esac
