@@ -4,7 +4,7 @@
 #   ject-domain check  <운영 이름> [개발 이름]   운영 앱 VM만. Let's Encrypt 스테이징으로 새 이름 발급을 시험한다(바꾸는 것 없음)
 #   ject-domain switch <운영 이름> [개발 이름]   새 이름을 대표로 두고 옛 이름은 뒤에 남긴다(옛 주소로 빌드한 앱·보낸 링크도 계속 동작)
 # 개발 이름을 빼면 dev.<운영 이름>을 쓴다.
-# 순서: DNS A 레코드 2개 → 운영 앱 VM check → 운영 앱 VM switch → 개발 VM switch.
+# 순서: 운영·개발 이름(설정된 경우 release 이름 포함) DNS 등록 → 운영 앱 VM check → 운영 앱 VM switch → 개발 VM switch.
 # 바꾸기 전 파일은 /var/backups/ject-domain-<시각>/에 남긴다. 옛 이름을 뺄 때는 edge.env에서 지우고 ject-cert issue.
 set -euo pipefail
 
@@ -90,10 +90,16 @@ show() {
 
 check() {   # 운영 이름, 개발 이름
   [ "$ROLE" = prod-app ] || die "check는 운영 앱 VM에서 실행한다"
-  local n
-  for n in "$1" "$2"; do echo "$n -> $(getent ahostsv4 "$n" | awk '{print $1}' | sort -u | tr '\n' ' ')"; done
+  local n cert_args=()
+  # shellcheck disable=SC1090
+  . "$EDGE_ENV"
+  [ -z "${RELEASE_DOMAIN:-}" ] || set -- "$@" "release.$1"
+  for n in "$@"; do
+    echo "$n -> $(getent ahostsv4 "$n" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+    cert_args+=(-d "$n")
+  done
   docker compose -p ject-edge -f /opt/ject/compose/prod-edge.yaml run --rm -T certbot certonly --dry-run \
-    --webroot -w /var/www/acme -d "$1" -d "$2" --register-unsafely-without-email --agree-tos --non-interactive
+    --webroot -w /var/www/acme "${cert_args[@]}" --register-unsafely-without-email --agree-tos --non-interactive
 }
 
 switch_prod_app() {   # 운영 이름, 개발 이름

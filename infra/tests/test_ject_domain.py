@@ -6,7 +6,7 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/ject-domain'
 SOURCE = SCRIPT.read_text()
-FUNCS = SOURCE[SOURCE.index('valid_name() {'):SOURCE.index('\nbackup() {')]
+FUNCS = SOURCE[SOURCE.index('valid_name() {'):SOURCE.index('\nROLE="')]
 KEYS = "AUTH_URL_KEYS='POLICY_CONTENT_BASE_URL|TRIP_INVITATION_BASE_URL'\n"
 
 
@@ -16,6 +16,30 @@ def run(body):
 
 
 class JectDomainTest(unittest.TestCase):
+    def test_check_probes_and_requests_only_configured_new_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            edge = Path(d) / 'edge.env'
+            for setting in ('', 'RELEASE_DOMAIN=""', 'RELEASE_DOMAIN="release.old.example"'):
+                with self.subTest(setting=setting):
+                    edge.write_text(setting + '\n')
+                    r = run(f'''
+ROLE=prod-app
+EDGE_ENV="{edge}"
+unset RELEASE_DOMAIN
+getent() {{ echo '192.0.2.1 STREAM'; }}
+docker() {{ printf 'arg:%s\\n' "$@"; }}
+check new.example staging.new.example
+''')
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    lines = r.stdout.splitlines()
+                    args = [line[4:] for line in lines if line.startswith('arg:')]
+                    names = ['new.example', 'staging.new.example']
+                    if 'release.old.example' in setting:
+                        names.append('release.new.example')
+                    self.assertIn('--dry-run', args)
+                    self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == '-d'], names)
+                    self.assertEqual([line.split(' -> ')[0] for line in lines if ' -> ' in line], names)
+
     def test_new_name_goes_first_and_old_names_stay(self):
         out = run('prepend_name billit.kr "jectbillit.duckdns.org 203-0-113-10.sslip.io"').stdout.strip()
         self.assertEqual(out, 'billit.kr jectbillit.duckdns.org 203-0-113-10.sslip.io')
