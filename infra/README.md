@@ -57,7 +57,7 @@ sshd는 키 로그인만, `AllowGroups ject-admins deploy`, `MaxAuthTries 3`.
 4. 앱 VM: 데이터 VM의 앱 DB·Redis 비밀값을 표준입력으로 `setup-secrets.sh prod-app-env <데이터 사설IP>`에 전달(화면 출력 없음) → `render-nginx.sh edge` → `ject-edge` 기동 → `ject-deploy deploy prod be <image@digest>`.
 5. 개발 VM: `setup-secrets.sh dev`, `dev-app-env` → `ject-dev-data`, `ject-dev-gateway` 기동 → `ject-deploy deploy dev be ...`. 운영 Nginx의 `DEV_UPSTREAM=<개발 사설IP>:8080`.
 6. CI: 환경별 배포 키 공개키를 `ject-deploy-key install <pub> <Bastion 사설 IP>`(운영 앱·개발 VM) → GitHub Environment 비밀값(`github-workflows/README.md`).
-7. 서비스 주소: DNS A 레코드(운영 이름, `dev.` 개발 이름) → 운영 앱 VM `sudo ject-domain check <운영 이름>`(스테이징 발급 시험) → 운영 앱 VM `sudo ject-domain switch <운영 이름>` → 개발 VM `sudo ject-domain switch <운영 이름>`.
+7. 서비스 주소: DNS A 레코드(운영 이름, `dev.` 개발 이름, release 환경이 있으면 `release.` 시험 이름을 모두 운영 앱 공인 IP에 연결) → 운영 앱 VM `sudo ject-domain check <운영 이름>`(스테이징 발급 시험) → 운영 앱 VM `sudo ject-domain switch <운영 이름>` → 개발 VM `sudo ject-domain switch <운영 이름>`.
    새 이름이 대표가 되고 옛 이름은 인증서·Nginx에 남아 옛 주소로 빌드한 앱도 계속 동작한다. 운영 앱 VM은 `edge.env`·인증서·`prod-be-auth.env`의 기준 주소를, 개발 VM은 `dev-be-auth.env`의 기준 주소와 외부 감시 주소(`obs.env`)를 바꾸고 BE를 같은 이미지로 다시 띄운다. 지금 값은 `sudo ject-domain show`.
 8. 백업: `systemctl start ject-pg-backup` → `ject-pg-restore-test latest` 성공 확인.
 
@@ -74,7 +74,7 @@ sudo ject-release status
 sudo ject-release reset                   # 끄고 release 데이터를 지운다
 ```
 
-- 주소는 `https://release.jectbillit.duckdns.org`(옛 이름 `release.129-154-53-38.sslip.io`)다. 꺼져 있으면 503 JSON을 돌려준다.
+- 주소는 `https://release.billit.kr`(옛 이름 `release.jectbillit.duckdns.org`·`release.129-154-53-38.sslip.io`)다. 꺼져 있으면 503 JSON을 돌려준다.
 - 운영 앱 VM `edge.env`의 `RELEASE_DOMAIN` 이름을 인증서와 운영 Nginx에 넣어 개발 게이트웨이로 보내고, 개발 게이트웨이는 `release.`으로 시작하는 이름을 `release-be`로 보낸다. 이름을 바꾸면 `edge.env`를 고치고 `ject-cert issue`.
 - DB(`ject_release`)·Redis 비밀번호는 처음 켤 때 만든다. 소셜 로그인 값은 개발과 같고, 초대·약관 링크만 release 주소로 바꾼다. Swagger는 개발과 같은 Basic 인증이다.
 - 메모리는 켰을 때 약 500MB를 쓴다(BE 1GB·DB 384MB·Redis 96MB 한도). CPU는 BE 0.5·DB 0.25·Redis 0.1로 묶고 `cpu_shares` 256으로 개발보다 우선순위를 낮췄다.

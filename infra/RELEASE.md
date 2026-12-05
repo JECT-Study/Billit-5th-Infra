@@ -15,8 +15,8 @@ sudo ject-release down      # 끈다. DB·Redis 데이터는 남는다
 sudo ject-release reset     # 끄고 DB·Redis 데이터를 지운다. 다음 up에서 빈 DB로 시작한다
 ```
 
-- 주소: `https://release.jectbillit.duckdns.org` (`https://release.129-154-53-38.sslip.io`도 같다)
-- Swagger: `https://release.jectbillit.duckdns.org/swagger-ui.html`, 아이디·비밀번호는 개발 서버 Swagger와 같다.
+- 주소: `https://release.billit.kr` (기존 DuckDNS·sslip.io 주소도 유지)
+- Swagger: `https://release.billit.kr/swagger-ui.html`, 아이디·비밀번호는 개발 서버 Swagger와 같다.
 - 꺼져 있으면 모든 요청에 503 `release 서버가 꺼져 있습니다.`가 온다.
 - 시험이 끝나면 꺼 둔다. 켜 둔 동안 개발 서버 메모리를 약 500MB 더 쓴다.
 
@@ -64,7 +64,7 @@ release가 개발 서버를 같이 멈추지 않게 아래처럼 묶어 두었�
 | `up`이 `release-be가 준비되지 않았다`로 끝남 | `sudo docker logs --tail 200 ject-release-release-be-1`로 원인을 본다. 마이그레이션 오류(`Flyway`, `Migration`)면 `sudo ject-release reset` 뒤 다시 `up` |
 | `up`이 이미지 pull 실패로 끝남 | 개발 서버에 없는 이미지다. 위 `docker image ls` 목록의 digest로 켠다 |
 | release가 느리거나 500이 남 | 위 로그 명령으로 오류를 보고, 그래도 모르면 `sudo ject-release down` 뒤 `up` |
-| 개발 서버가 느려지거나 응답이 없음 | **먼저 `sudo ject-release down`**. 그다음 `curl -s https://dev.jectbillit.duckdns.org/readyz`가 `{"status":"UP"}`인지 본다 |
+| 개발 서버가 느려지거나 응답이 없음 | **먼저 `sudo ject-release down`**. 그다음 `curl -s https://dev.billit.kr/readyz`가 `{"status":"UP"}`인지 본다 |
 | release를 끈 뒤에도 개발 서버가 안 돌아옴 | `sudo ject-deploy status dev`로 상태를 보고, 개발 BE를 같은 이미지로 다시 띄운다: `sudo ject-deploy deploy dev be <status의 JECT_BE_IMAGE 값>`. 그래도 안 되면 BE 방과 인프라 담당에게 알린다 |
 | 팀 메일·Discord 서버상태에 「release 접속 실패 또는 지표 누락」 | 켜 둔 release가 3분 넘게 응답하지 않는 것이다. 위 로그를 보고, 쓰지 않는 중이면 `sudo ject-release down` |
 | 개발 서버 디스크 부족 경보 | `sudo du -sh /srv/ject/release`로 크기를 보고, 데이터가 필요 없으면 `sudo ject-release reset` |
