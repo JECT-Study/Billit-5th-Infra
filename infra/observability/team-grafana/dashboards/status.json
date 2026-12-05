@@ -1,0 +1,83 @@
+{
+  "uid": "billit-team-status",
+  "title": "서비스 접속 상태",
+  "schemaVersion": 39,
+  "editable": false,
+  "timezone": "browser",
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "공개 주소 응답",
+      "description": "dev=개발 API, dev-fe=개발 웹, prod=운영 준비 상태. 운영 앱의 배포 여부 또는 업무 기능 성공을 뜻하지 않습니다.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "team-status-only"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "team-status-only"
+          },
+          "expr": "probe_success",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{target}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "수집 없음",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "수집 없음",
+                  "color": "gray",
+                  "index": 0
+                },
+                "0": {
+                  "text": "응답 실패",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "응답 정상",
+                  "color": "green",
+                  "index": 2
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    }
+  ]
+}

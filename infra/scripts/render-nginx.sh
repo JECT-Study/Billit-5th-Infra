@@ -102,6 +102,54 @@ tls_block() {   # $1 = cert name
 EOF
 }
 
+# 팀 Grafana는 전용 인스턴스에만 연결한다. 두 프록시 모두 쿠키 기반 Google 로그인에
+# 필요한 헤더만 전달하며 요청 쿼리(인가 코드)와 실패한 upstream URL은 기록하지 않는다.
+grafana_locations() {   # 고정 주소 또는 검증한 개발 게이트웨이; 빈 값이면 비공개
+  cat <<'EOF'
+    access_log off;
+    error_log /dev/null crit;
+    add_header Cache-Control "no-store" always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+EOF
+  if [ -z "$1" ]; then echo '    location / { return 503; }'; return; fi
+  cat <<EOF
+    set \$team_request "\$request_method:\$uri";
+    if (\$team_request ~* "^(?!GET:|HEAD:)[^:]+:/login/?$") { return 404; }
+    location ~* ^/(?:metrics|api/health|api/admin|admin|debug|snapshot|api/snapshots|public-dashboards|signup|user/(?:password|invite)|api/user/(?:password|signup))(?:/|$) { return 404; }
+    location / {
+        set \$team_grafana $1;
+        proxy_pass http://\$team_grafana;
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_set_header Host grafana.billit.kr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Cookie \$http_cookie;
+        proxy_set_header Origin \$http_origin;
+        proxy_set_header Accept \$http_accept;
+        proxy_set_header Content-Type \$http_content_type;
+        proxy_set_header User-Agent \$http_user_agent;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+        proxy_set_header Sec-WebSocket-Key \$http_sec_websocket_key;
+        proxy_set_header Sec-WebSocket-Version \$http_sec_websocket_version;
+        proxy_set_header Sec-WebSocket-Protocol \$http_sec_websocket_protocol;
+    }
+EOF
+}
+
+validate_grafana_edge() {
+  [ -z "${GRAFANA_DOMAIN:-}${GRAFANA_UPSTREAM:-}" ] && return 0
+  [ "${GRAFANA_DOMAIN:-}" = grafana.billit.kr ] || { echo "팀 Grafana 이름 오류" >&2; return 1; }
+  [ -z "${GRAFANA_UPSTREAM:-}" ] && return 0
+  # 앱 전용 8080 외에 사설 관리 포트나 외부 서버를 선택할 수 없다.
+  local ip="${GRAFANA_UPSTREAM%:8080}" octet='(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])'
+  [ "$GRAFANA_UPSTREAM" = "${DEV_UPSTREAM:-}" ] && [ "$ip:8080" = "$GRAFANA_UPSTREAM" ] &&
+    [[ "$ip" =~ ^$octet\.$octet\.$octet\.$octet$ && "$ip" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]] ||
+    { echo "팀 Grafana는 기존 개발 게이트웨이만 사용할 수 있음" >&2; return 1; }
+}
+
 common_headers='
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;'
@@ -134,6 +182,7 @@ edge)
   ENV_FILE=/srv/ject/app/edge.env
   [ -f "$ENV_FILE" ] && . "$ENV_FILE"
   PROD_DOMAIN="${PROD_DOMAIN:-}"; DEV_DOMAIN="${DEV_DOMAIN:-}"; DEV_UPSTREAM="${DEV_UPSTREAM:-}"; RELEASE_DOMAIN="${RELEASE_DOMAIN:-}"
+  validate_grafana_edge
   CERT_NAME="${CERT_NAME:-ject}"
   OUT=/srv/ject/app/nginx
   install -d "$OUT/conf.d"
@@ -158,6 +207,18 @@ EOF
       app_locations "be:8080" "${PROD_FE_UPSTREAM:-}"
     fi
     echo "}"
+    if [ -n "${GRAFANA_DOMAIN:-}" ]; then
+      cat <<EOF
+server {
+    listen 80;
+    server_name $GRAFANA_DOMAIN;
+    access_log off;
+    error_log /dev/null crit;
+    location /.well-known/acme-challenge/ { root /var/www/acme; }
+    location / { return 301 https://$GRAFANA_DOMAIN\$uri; }
+}
+EOF
+    fi
     if [ "$have_cert" = 1 ]; then
       cat <<EOF
 server {
@@ -185,6 +246,17 @@ $(receipt_location "proxy_pass http://$DEV_UPSTREAM;$proxy_common")
 }
 EOF
       fi
+      if [ -n "${GRAFANA_DOMAIN:-}" ] && [ -s /srv/ject/certs/live/ject-grafana/fullchain.pem ]; then
+        cat <<EOF
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name $GRAFANA_DOMAIN;
+$(tls_block ject-grafana)
+$(grafana_locations "${GRAFANA_UPSTREAM:-}")
+}
+EOF
+      fi
       # 알 수 없는 호스트로 들어온 HTTPS 요청은 끊는다.
       cat <<EOF
 server {
@@ -203,6 +275,11 @@ dev-gateway)
   # 손으로 다시 생성해도 / 가 BE로 바뀌지 않게 배포 설정(ject-deploy가 읽는 값)을 쓴다.
   [ -n "${DEV_FE_UPSTREAM:-}" ] || DEV_FE_UPSTREAM="$(sed -n 's/^DEV_FE_UPSTREAM=//p' /etc/ject/deploy.conf 2>/dev/null | tail -n 1)"
   PC="${proxy_common//\$scheme/\$ject_forwarded_proto}"
+  team_upstream=""
+  if [ -e /etc/ject/team-grafana-domain ]; then
+    [ "$(cat /etc/ject/team-grafana-domain)" = grafana.billit.kr ] || { echo "팀 Grafana 이름 오류" >&2; exit 1; }
+    team_upstream=team-grafana:3000
+  fi
   OUT=/srv/ject/dev/nginx
   install -d "$OUT/conf.d"
   put_main_conf "$OUT/nginx.conf"
@@ -227,6 +304,12 @@ $common_headers
         return 503 '{"code":"COMMON_SERVICE_UNAVAILABLE","message":"release 서버가 꺼져 있습니다.","errors":null}';
     }
 $(app_locations "release-be:8080" "" dev)
+}
+# 팀 Grafana가 꺼져도 기본 개발 앱으로 넘어가지 않는다.
+server {
+    listen 8080;
+    server_name grafana.billit.kr;
+$(grafana_locations "$team_upstream")
 }
 EOF
   } > "$OUT/conf.d/dev.conf.new"

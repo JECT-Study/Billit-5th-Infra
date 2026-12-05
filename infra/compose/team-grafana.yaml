@@ -1,0 +1,92 @@
+# 개발 VM의 인터넷용 상태 화면. 관리자 Grafana(ject-obs)와 DB/조직/데이터 소스를 공유하지 않는다.
+# sudo docker compose -f /opt/ject/compose/team-grafana.yaml --env-file /etc/ject/team-grafana.env up -d
+name: ject-team-status
+services:
+  team-grafana:
+    image: grafana/grafana:13.2.4
+    user: "472:472"
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.30
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    # 현재 관리자 화면과 Google 웹 클라이언트만 공유. 아래 명시한 설정이 우선한다.
+    env_file: [/etc/ject/grafana-google.env]
+    environment:
+      GF_SERVER_ROOT_URL: https://grafana.billit.kr/
+      GF_SERVER_DOMAIN: grafana.billit.kr
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_COOKIE_SAMESITE: lax
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/signing-key
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN: "true"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_PROXY_ENABLED: "false"
+      GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP: "false"
+      GF_AUTH_GOOGLE_ENABLED: "true"
+      GF_AUTH_GOOGLE_AUTO_LOGIN: "true"
+      # 최초 Google 로그인 시 아래 조건을 통과한 계정만 새 팀 DB에 Viewer로 생성한다.
+      GF_AUTH_GOOGLE_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GOOGLE_ROLE_ATTRIBUTE_PATH: "email_verified == `true` && email == '${TEAM_GRAFANA_EMAIL:?팀 Google 계정 필요}' && 'Viewer'"
+      GF_AUTH_GOOGLE_ROLE_ATTRIBUTE_STRICT: "true"
+      GF_AUTH_GOOGLE_SKIP_ORG_ROLE_SYNC: "false"
+      GF_AUTH_GOOGLE_ALLOW_ASSIGN_GRAFANA_ADMIN: "false"
+      GF_AUTH_GOOGLE_USE_PKCE: "true"
+      GF_AUTH_GOOGLE_VALIDATE_ID_TOKEN: "true"
+      GF_AUTH_GOOGLE_USE_REFRESH_TOKEN: "false"
+      GF_AUTH_GOOGLE_SCOPES: openid email profile
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      GF_PUBLIC_DASHBOARDS_ENABLED: "false"
+      GF_SNAPSHOTS_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/team-status-dashboards/status.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_LOG_LEVEL: warn
+    volumes:
+      - team-data:/var/lib/grafana
+      - /etc/ject/team-grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - /etc/ject/team-grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - /etc/ject/team-grafana/dashboards:/var/lib/grafana/team-status-dashboards:ro
+    secrets: [signing-key]
+    networks: [ject-dev-net, status]
+    healthcheck:
+      test: [CMD, wget, -q, -T, "4", -O, /dev/null, http://127.0.0.1:3000/api/health]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "2"}
+  team-status-proxy:
+    image: nginx:1.30.6-alpine
+    restart: unless-stopped
+    mem_limit: 48m
+    cpus: 0.08
+    volumes:
+      - /etc/ject/team-grafana/status-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [status, ject-obs-net]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+volumes:
+  team-data:
+secrets:
+  signing-key:
+    file: /srv/ject/secrets/team-grafana-signing-key
+networks:
+  status:
+    internal: true
+  ject-dev-net:
+    external: true
+  ject-obs-net:
+    external: true
