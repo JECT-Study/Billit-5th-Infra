@@ -42,6 +42,7 @@ services:
     mem_limit: 768m
     environment:
       NODE_ENV: production
+      SITE_URL: https://billit.kr
       PORT: "3000"
     networks: [ject-prod-net]
     logging: *logging

@@ -44,6 +44,7 @@ services:
     cpus: 0.20
     environment:
       NODE_ENV: production
+      SITE_URL: https://dev.billit.kr
       PORT: "3000"
     networks: [ject-dev-net]
     logging: *logging
