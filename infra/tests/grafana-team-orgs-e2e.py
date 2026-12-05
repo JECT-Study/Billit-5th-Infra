@@ -4,7 +4,10 @@ root=pathlib.Path(__file__).resolve().parents[1]
 p=root/'observability/team-grafana'
 def call(*a,check=True,**kw): return sp.run(a,check=check,capture_output=True,text=True,**kw)
 def enc(b): return base64.urlsafe_b64encode(b).decode().rstrip('=')
-cfg=json.loads(sp.check_output(['docker','compose','-f',str(root/'compose/team-grafana.yaml'),'config','--no-env-resolution','--format','json'],env={**os.environ,'TEAM_GRAFANA_VOLUME':'synthetic-team-volume','TEAM_BE_READ_PASSWORD':'synthetic-proxy'}))['services']['team-grafana']['environment']
+from test_team_grafana_instance import render
+model = render("synthetic-team-volume")
+model.check_returncode()
+cfg=json.loads(model.stdout)['services']['team-grafana']['environment']
 net='team-status-test-'+uuid.uuid4().hex[:9]; g=net+'-g'; t=net+'-id'
 client='local-client'; local='http://fixture:8100'
 cfg.update(GF_AUTH_GOOGLE_CLIENT_ID=client,GF_AUTH_GOOGLE_CLIENT_SECRET='test-placeholder',GF_AUTH_GOOGLE_AUTH_URL=local+'/authorize',GF_AUTH_GOOGLE_API_URL=local+'/userinfo',GF_AUTH_GOOGLE_TOKEN_URL=local+'/token',GF_AUTH_GOOGLE_JWK_SET_URL=local+'/jwks')

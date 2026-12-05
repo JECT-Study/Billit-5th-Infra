@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 
@@ -13,9 +14,18 @@ COMPOSE = ROOT / "compose" / "team-grafana.yaml"
 def render(volume):
     env = {**os.environ, "TEAM_GRAFANA_VOLUME": volume,
            "TEAM_BE_READ_PASSWORD": "test-fixture-only"}
-    return subprocess.run(["docker", "compose", "-f", str(COMPOSE), "config",
-                           "--no-env-resolution", "--format", "json"],
-                          env=env, capture_output=True, text=True, check=False)
+    # CI와 로컬 모두 실제 OAuth 파일 대신 동일한 위치에 빈 시험 파일을 연결한다.
+    source = COMPOSE.read_text()
+    oauth_env = "/etc/ject/grafana-google.env"
+    if source.count(oauth_env) != 1:
+        raise AssertionError("팀 Google 환경 파일 경로를 확인하세요")
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = Path(directory) / "google.env"
+        fixture.touch()
+        model = Path(directory) / "compose.yaml"
+        model.write_text(source.replace(oauth_env, str(fixture)))
+        return subprocess.run(["docker", "compose", "-f", str(model), "config",
+                               "--format", "json"], env=env, capture_output=True, text=True)
 
 
 class TeamGrafanaInstanceTests(unittest.TestCase):
