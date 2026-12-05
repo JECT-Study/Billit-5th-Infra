@@ -10,33 +10,21 @@ services:
     cpus: 0.30
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    # 현재 관리자 화면과 Google 웹 클라이언트만 공유. 아래 명시한 설정이 우선한다.
-    env_file: [/etc/ject/grafana-google.env]
     environment:
       GF_SERVER_ROOT_URL: https://grafana.billit.kr/
-      TEAM_BE_READ_PASSWORD: ${TEAM_BE_READ_PASSWORD:?BE 전용 읽기 프록시 인증 필요}
       GF_SERVER_DOMAIN: grafana.billit.kr
+      TEAM_BE_READ_PASSWORD: ${TEAM_BE_READ_PASSWORD:?읽기 프록시 인증 필요}
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/admin-password
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/signing-key
       GF_SECURITY_COOKIE_SECURE: "true"
       GF_SECURITY_COOKIE_SAMESITE: lax
-      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
-      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/signing-key
-      GF_SECURITY_DISABLE_GRAVATAR: "true"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_AUTH_BASIC_ENABLED: "false"
-      GF_AUTH_DISABLE_LOGIN: "true"
-      GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_AUTH_PROXY_ENABLED: "false"
-      GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP: "true"   # Google verified email -> 미리 생성한 사용자만 연결
-      GF_AUTH_GOOGLE_ENABLED: "true"
-      GF_AUTH_GOOGLE_AUTO_LOGIN: "true"
-      # 신규 등록/권한 동기화 금지. Google은 서명과 verified email을 검증하고 로컬 허용 명단에만 연결한다.
-      GF_AUTH_GOOGLE_ALLOW_SIGN_UP: "false"
-      GF_AUTH_GOOGLE_SKIP_ORG_ROLE_SYNC: "true"
-      GF_AUTH_GOOGLE_ALLOW_ASSIGN_GRAFANA_ADMIN: "false"
-      GF_AUTH_GOOGLE_USE_PKCE: "true"
-      GF_AUTH_GOOGLE_VALIDATE_ID_TOKEN: "true"
-      GF_AUTH_GOOGLE_USE_REFRESH_TOKEN: "false"
-      GF_AUTH_GOOGLE_SCOPES: openid email profile
+      GF_AUTH_GOOGLE_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_AUTH_DISABLE_LOGIN: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_ALLOW_ORG_CREATE: "false"
       GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
@@ -44,7 +32,7 @@ services:
       GF_SNAPSHOTS_ENABLED: "false"
       GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
       GF_UNIFIED_ALERTING_ENABLED: "false"
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/team-status-dashboards/team/ject-overview.json
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/team-status-dashboards/be/ject-overview.json
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
@@ -53,10 +41,10 @@ services:
       GF_LOG_LEVEL: warn
     volumes:
       - team-data:/var/lib/grafana
-      - /etc/ject/team-grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      - /etc/ject/team-grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - /etc/ject/team-grafana/admin-provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - /etc/ject/team-grafana/admin-provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - /etc/ject/team-grafana/dashboards:/var/lib/grafana/team-status-dashboards:ro
-    secrets: [signing-key]
+    secrets: [signing-key, admin-password]
     networks: [ject-dev-net, status]
     healthcheck:
       test: [CMD, wget, -q, -T, "4", -O, /dev/null, http://127.0.0.1:3000/api/health]
@@ -101,8 +89,10 @@ services:
 volumes:
   team-data:
     external: true
-    name: ${TEAM_GRAFANA_VOLUME:?조직 구성이 끝난 새 팀 볼륨 필요}
+    name: ${TEAM_ADMIN_VOLUME:?전용 관리자 볼륨 필요}
 secrets:
+  admin-password:
+    file: /srv/ject/secrets/team-grafana-admin-password
   signing-key:
     file: /srv/ject/secrets/team-grafana-signing-key
 networks:

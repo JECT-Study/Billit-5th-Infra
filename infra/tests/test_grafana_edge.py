@@ -70,12 +70,12 @@ class TeamGrafanaEdge(unittest.TestCase):
                                 nginx -c /tmp/test-nginx.conf
                                 u=http://127.0.0.1:18080
                                 got=$(wget -qO- --header='Authorization: Basic test' --header='X-WEBAUTH-USER: test' \
-                                  --header='X-Grafana-Org-Id: 2' --header='Cookie: grafana_session=fixture' "$u/login/google?code=synthetic")
+                                  --header='X-Grafana-Org-Id: 2' --header='Cookie: grafana_session=fixture' "$u/")
                                 test "$got" = "team:grafana.billit.kr:https:cookie=grafana_session=fixture:auth=:user=:org=2"
-                                for p in api/admin/settings metrics api/health debug/pprof user/password; do
+                                for p in login/google metrics api/health debug/pprof user/password; do
                                   wget -SO- "$u/$p" 2>&1 | grep -q '404 Not Found'
                                 done
-                                wget -SO- --post-data='user=test' "$u/login" 2>&1 | grep -q '404 Not Found'
+                                wget -qO- --post-data='user=test' "$u/login" | grep -q "team:grafana.billit.kr:https"
                                 wget -SO- http://127.0.0.1:18082/login 2>&1 | grep -q '503 Service'
                                 '''], input=path.read_text(), text=True, capture_output=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

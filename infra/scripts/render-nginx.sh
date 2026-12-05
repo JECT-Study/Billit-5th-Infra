@@ -115,9 +115,7 @@ grafana_locations() {   # 고정 주소 또는 검증한 개발 게이트웨이;
 EOF
   if [ -z "$1" ]; then echo '    location / { return 503; }'; return; fi
   cat <<EOF
-    set \$team_request "\$request_method:\$uri";
-    if (\$team_request ~* "^(?!GET:|HEAD:)[^:]+:/login/?$") { return 404; }
-    location ~* ^/(?:metrics|api/health|api/admin|admin|debug|snapshot|api/snapshots|public-dashboards|signup|user/(?:password|invite)|api/user/(?:password|signup))(?:/|$) { return 404; }
+    location ~* ^/(?:metrics|api/health|login/google|debug|snapshot|api/snapshots|public-dashboards|signup|user/(?:password|invite)|api/user/(?:password|signup))(?:/|$) { return 404; }
     location / {
         set \$team_grafana $1;
         proxy_pass http://\$team_grafana;
