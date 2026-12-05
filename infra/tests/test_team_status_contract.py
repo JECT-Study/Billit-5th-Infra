@@ -1,89 +1,90 @@
-"""팀 전용 상태 화면이 운영 관측 데이터나 오래된 성공을 보여주지 않는지 검사한다.
-
---fixture는 같은 프록시 쿼리를 promtool test rules 입력으로 출력한다.
-"""
+"""생성된 대시보드가 원본 패널을 잃거나 팀 조직에 원본 로그 소스를 제공하지 않는지 검사."""
 import json
 from pathlib import Path
-import re
-import sys
+import runpy
+import tempfile
 import unittest
-from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1] / "observability/team-grafana"
-CONF = (ROOT / "status-proxy.conf").read_text()
-QUERY = unquote(re.search(r"proxy_pass http://\$up/api/v1/query\?query=([^;]+);", CONF)[1])
+MODULE = runpy.run_path(str(ROOT / "render-dashboards.py"))
+SOURCE = MODULE["SOURCE"]
 
 
-def config(name):
-    return json.loads((ROOT / name).read_text())
+def read(path):
+    return json.loads(path.read_text())
 
 
-def rule_fixture():
-    specs = [
-        ("dev", "dev", "one", "dev", "1 1 1 1 1 1 1 1"),
-        ("dev", "dev", "two", "dev", "1 1 1 1 1 1 1 0"),
-        ("dev-fe", "dev-fe", "web", "dev", "1 1 _ _ _ _ _ _"),
-        ("prod", "prod", "edge", "dev", "1 1 1 1 1 1 1 1"),
-        ("release", "release", "other", "dev", "1 1 1 1 1 1 1 1"),
-        ("prod", "prod", "wrong-host", "other", "0 0 0 0 0 0 0 0"),
-        ("dev", "prod", "wrong-job", "dev", "0 0 0 0 0 0 0 0"),
-    ]
-
-    def case(inputs, when, expected):
-        return {
-            "interval": "30s",
-            "input_series": [
-                {"series": (f'probe_success{{target="{t}",job="integrations/blackbox/{j}",'
-                            f'instance="{i}",host="{h}",internal="hidden"}}'), "values": samples}
-                for t, j, i, h, samples in inputs
-            ],
-            "promql_expr_test": [{"expr": QUERY, "eval_time": when, "exp_samples": [
-                {"labels": f'{{target="{key}"}}', "value": val} for key, val in expected.items()
-            ]}],
-        }
-
-    return {"rule_files": [], "evaluation_interval": "30s", "tests": [
-        case(specs, "3m30s", {"dev": 0, "dev-fe": -1, "prod": 1}),  # 180초는 만료
-        case(specs, "3m", {"dev": 1, "dev-fe": 1, "prod": 1}),
-        case([], "1m", {"dev": -1, "dev-fe": -1, "prod": -1}),
-    ]}
+def sources(obj):
+    if isinstance(obj, list):
+        for child in obj:
+            yield from sources(child)
+    if isinstance(obj, dict):
+        if obj.get("type") in ("prometheus", "loki") and "uid" in obj:
+            yield obj["uid"]
+        for child in obj.values():
+            yield from sources(child)
 
 
 class TeamStatusContract(unittest.TestCase):
-    def test_only_static_instant_query_reaches_upstream(self):
-        self.assertEqual(re.findall(r"^\s*location (.+?) \{", CONF, re.M),
-                         ["= /api/v1/query", "@status_error", "/"])
-        self.assertEqual(CONF.count("proxy_pass "), 1)
-        self.assertIn('location / { return 404; }', CONF)
-        self.assertIn('if ($request_method != GET) { return 405; }', CONF)
-        self.assertIn("proxy_method GET;", CONF)
-        self.assertIn("proxy_pass_request_headers off;", CONF)
-        self.assertIn("proxy_pass_request_body off;", CONF)
-        self.assertIn('proxy_set_header Content-Length "";', CONF)
-        self.assertNotRegex(CONF, r"\$(?:args|arg_|query_string|request_uri|http_|uri\b|request_body)")
+    def test_organization_dashboard_set_and_source_panels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            MODULE["render"](root)
+            for org, names, count in [
+                ("team", {"overview", "app"}, 56),
+                ("be", {"overview", "app", "logs"}, 62),
+            ]:
+                actual = {f.stem.removeprefix("ject-"): read(f) for f in (root / org).glob("*.json")}
+                self.assertEqual(set(actual), names)
+                self.assertEqual(sum(p["type"] != "row" for doc in actual.values() for p in doc["panels"]), count)
+                for name, doc in actual.items():
+                    orig = read(SOURCE / f"ject-{name}.json")
+                    self.assertEqual(doc["uid"], orig["uid"])
+                    self.assertEqual(doc["title"], orig["title"])
+                    self.assertTrue(all(link["type"] == "dashboards" for link in doc["links"]))
+                    self.assertEqual([p["id"] for p in doc["panels"]], [p["id"] for p in orig["panels"]])
+                    for panel, old in zip(doc["panels"], orig["panels"]):
+                        self.assertEqual(panel["title"], old["title"])
+                        self.assertEqual(panel["gridPos"], old["gridPos"])
+                        if old["type"] == "alertlist":
+                            self.assertEqual(panel["type"], "stat")
+                            self.assertIn("grafana_alerting_alerts", panel["targets"][0]["expr"])
+                            self.assertIn("timestamp(", panel["targets"][0]["expr"])
+                            self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], "수집 없음")
+                        else:
+                            self.assertEqual(panel["type"], old["type"])
+                            self.assertEqual([t.get("expr") for t in panel.get("targets", [])],
+                                             [t.get("expr") for t in old.get("targets", [])])
+                    self.assertTrue(set(sources(doc)) <= ({"prom", "loki"} if org == "team" else {"be-prom", "be-loki"}))
 
-    def test_dashboard_uses_only_the_fixed_query_datasource(self):
-        ds, = config("provisioning/datasources/status.yaml")["datasources"]
-        provider, = config("provisioning/dashboards/status.yaml")["providers"]
-        panel, = config("dashboards/status.json")["panels"]
-        target, = panel["targets"]
-        self.assertEqual(ds["orgId"], provider["orgId"])
-        self.assertEqual(ds["url"], "http://team-status-proxy:9191")
-        self.assertEqual(ds["jsonData"]["httpMethod"], "GET")
-        self.assertEqual(provider["options"]["path"], "/var/lib/grafana/team-status-dashboards")
-        self.assertEqual(ds["uid"], panel["datasource"]["uid"])
-        self.assertEqual(ds["uid"], target["datasource"]["uid"])
-        self.assertTrue(target["instant"])
-        self.assertFalse(target["range"])
-        self.assertEqual(panel["type"], "stat")
-        fields = panel["fieldConfig"]["defaults"]
-        self.assertEqual(fields["noValue"], "수집 없음")
-        mappings = fields["mappings"][0]["options"]
-        self.assertEqual({key for key, value in mappings.items() if value["color"] == "green"}, {"1"})
+    def test_output_must_not_mix_with_old_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "old.json").touch()
+            with self.assertRaises(ValueError):
+                MODULE["render"](root)
+            self.assertEqual(list(root.iterdir()), [root / "old.json"])
+
+    def test_org_sources_and_providers(self):
+        cfg = ROOT / "provisioning"
+        ds = read(cfg / "datasources/teams.yaml")["datasources"]
+        self.assertEqual({(s["orgId"], s["uid"], s["url"]) for s in ds}, {
+            (1, "prom", "http://team-query-proxy:9191/prom"), (1, "loki", "http://team-query-proxy:9191/loki"),
+            (2, "be-prom", "http://team-be-read:9192/prom"), (2, "be-loki", "http://team-be-read:9192/loki"),
+        })
+        for s in ds:
+            self.assertFalse(s["editable"])
+            if s["orgId"] == 2:
+                self.assertTrue(s["basicAuth"])
+                self.assertEqual(s["secureJsonData"], {"basicAuthPassword": "$TEAM_BE_READ_PASSWORD"})
+            else:
+                self.assertNotIn("secureJsonData", s)
+        providers = read(cfg / "dashboards/teams.yaml")["providers"]
+        self.assertEqual({(p["orgId"], p["options"]["path"]) for p in providers}, {
+            (1, "/var/lib/grafana/team-status-dashboards/team"),
+            (2, "/var/lib/grafana/team-status-dashboards/be"),
+        })
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--fixture"]:
-        print(json.dumps(rule_fixture()))
-    else:
-        unittest.main()
+    unittest.main()

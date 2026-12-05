@@ -10,8 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "compose" / "team-grafana.yaml"
 
 
-def render(email):
-    env = {**os.environ, "TEAM_GRAFANA_EMAIL": email}
+def render(volume):
+    env = {**os.environ, "TEAM_GRAFANA_VOLUME": volume,
+           "TEAM_BE_READ_PASSWORD": "test-fixture-only"}
     return subprocess.run(["docker", "compose", "-f", str(COMPOSE), "config",
                            "--no-env-resolution", "--format", "json"],
                           env=env, capture_output=True, text=True, check=False)
@@ -20,14 +21,15 @@ def render(email):
 class TeamGrafanaInstanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        r = render("team@example.invalid")
+        r = render("ject-team-status-orgs-fixture")
         if r.returncode:
             raise RuntimeError(r.stderr)
         cls.config = json.loads(r.stdout)
         cls.grafana = cls.config["services"]["team-grafana"]
-        cls.proxy = cls.config["services"]["team-status-proxy"]
+        cls.proxy = cls.config["services"]["team-be-read"]
+        cls.relay = cls.config["services"]["team-query-proxy"]
 
-    def test_empty_allowlist_fails_closed(self):
+    def test_missing_preprovisioned_volume_fails_closed(self):
         self.assertNotEqual(render("").returncode, 0)
 
     def test_no_local_or_anonymous_login_or_admin_bootstrap(self):
@@ -40,22 +42,28 @@ class TeamGrafanaInstanceTests(unittest.TestCase):
                     "AUTH_DISABLE_LOGIN", "SECURITY_COOKIE_SECURE"]:
             self.assertEqual(cfg["GF_" + key], "true", key)
 
-    def test_google_only_exact_verified_email_gets_viewer(self):
+    def test_only_preprovisioned_users_and_memberships_are_used(self):
         cfg = self.grafana["environment"]
-        self.assertEqual(cfg["GF_AUTH_GOOGLE_ROLE_ATTRIBUTE_PATH"],
-                         "email_verified == `true` && email == 'team@example.invalid' && 'Viewer'")
-        self.assertEqual(cfg["GF_AUTH_GOOGLE_ROLE_ATTRIBUTE_STRICT"], "true")
-        self.assertEqual(cfg["GF_AUTH_GOOGLE_SKIP_ORG_ROLE_SYNC"], "false")
+        self.assertEqual(cfg["GF_AUTH_GOOGLE_ALLOW_SIGN_UP"], "false")
+        self.assertEqual(cfg["GF_AUTH_GOOGLE_SKIP_ORG_ROLE_SYNC"], "true")
         self.assertEqual(cfg["GF_AUTH_GOOGLE_ALLOW_ASSIGN_GRAFANA_ADMIN"], "false")
         self.assertEqual(cfg["GF_AUTH_GOOGLE_VALIDATE_ID_TOKEN"], "true")
-        self.assertEqual(cfg["GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP"], "false")
+        self.assertEqual(cfg["GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP"], "true")
         self.assertEqual(cfg["GF_SERVER_ROOT_URL"], "https://grafana.billit.kr/")
+        self.assertTrue(self.config["volumes"]["team-data"]["external"])
+        self.assertEqual(self.config["volumes"]["team-data"]["name"], "ject-team-status-orgs-fixture")
 
     def test_db_and_networks_are_isolated(self):
         self.assertEqual(set(self.grafana["networks"]), {"ject-dev-net", "status"})
         self.assertEqual(set(self.proxy["networks"]), {"ject-obs-net", "status"})
         self.assertTrue(self.config["networks"]["status"]["internal"])
-        for s in (self.grafana, self.proxy):
+        self.assertEqual(set(self.relay["networks"]), {"status"})
+        self.assertNotIn("extra_hosts", self.grafana)
+        self.assertIn("/prom/api/v1/label/host/values", self.relay["healthcheck"]["test"][-1])
+        socket_mount = next(v for v in self.relay["volumes"] if v["target"] == "/run/team-query")
+        self.assertEqual(socket_mount["source"], "/run/ject-team-query-gate/proxy")
+        self.assertTrue(socket_mount["read_only"])
+        for s in (self.grafana, self.proxy, self.relay):
             self.assertNotIn("ports", s)
         volumes = {v["target"]: v for v in self.grafana["volumes"]}
         self.assertEqual(volumes["/var/lib/grafana"]["source"], "team-data")
@@ -66,13 +74,18 @@ class TeamGrafanaInstanceTests(unittest.TestCase):
         self.assertIn("/srv/ject/secrets/team-grafana-signing-key",
                       str(self.config["secrets"]["signing-key"]))
 
-    def test_only_the_fixed_status_datasource_is_provisioned(self):
+    def test_separate_datasource_endpoints_for_team_and_be(self):
         root = ROOT / "observability/team-grafana"
-        locations = list((root / "provisioning" / "datasources").glob("*"))
-        self.assertEqual(len(locations), 1)
-        ds = json.loads(locations[0].read_text())["datasources"]
-        self.assertEqual([(s["url"], s["orgId"], s["type"]) for s in ds],
-                         [("http://team-status-proxy:9191", 1, "prometheus")])
+        ds = json.loads((root / "provisioning/datasources/teams.yaml").read_text())["datasources"]
+        for item in ds:
+            if item["orgId"] == 1:
+                self.assertTrue(item["url"].startswith("http://team-query-proxy:9191/"))
+                self.assertNotIn("secureJsonData", item)
+            else:
+                self.assertEqual(item["orgId"], 2)
+                self.assertTrue(item["url"].startswith("http://team-be-read:9192/"))
+                self.assertEqual(item["secureJsonData"]["basicAuthPassword"], "$TEAM_BE_READ_PASSWORD")
+        self.assertEqual(len(ds), 4)
 
 
 if __name__ == "__main__":

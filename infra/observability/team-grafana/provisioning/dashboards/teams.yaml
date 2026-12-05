@@ -1,0 +1,27 @@
+{
+  "apiVersion": 1,
+  "providers": [
+    {
+      "orgId": 1,
+      "name": "team-status",
+      "folder": "JECT",
+      "type": "file",
+      "disableDeletion": false,
+      "allowUiUpdates": false,
+      "options": {
+        "path": "/var/lib/grafana/team-status-dashboards/team"
+      }
+    },
+    {
+      "orgId": 2,
+      "name": "be-dashboards",
+      "folder": "JECT",
+      "type": "file",
+      "disableDeletion": false,
+      "allowUiUpdates": false,
+      "options": {
+        "path": "/var/lib/grafana/team-status-dashboards/be"
+      }
+    }
+  ]
+}

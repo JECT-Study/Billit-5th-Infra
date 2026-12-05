@@ -1,0 +1,27 @@
+[Unit]
+Description=Team Grafana restricted dashboard queries
+Requires=docker.service
+After=docker.service
+
+[Service]
+RuntimeDirectory=ject-team-query-gate
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /opt/ject/team-query-gate/gate.py
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=192M
+TasksMax=24
+
+[Install]
+WantedBy=multi-user.target
