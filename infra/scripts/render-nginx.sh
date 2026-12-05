@@ -127,6 +127,8 @@ EOF
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Cookie \$http_cookie;
         proxy_set_header Origin \$http_origin;
+        # Grafana가 회원 여부를 검사하는 조직 선택값. 인증/역할 헤더는 전달하지 않는다.
+        proxy_set_header X-Grafana-Org-Id \$http_x_grafana_org_id;
         proxy_set_header Accept \$http_accept;
         proxy_set_header Content-Type \$http_content_type;
         proxy_set_header User-Agent \$http_user_agent;

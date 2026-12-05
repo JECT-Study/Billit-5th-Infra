@@ -56,7 +56,7 @@ class TeamGrafanaEdge(unittest.TestCase):
             path.write_text('''events {} http {
                 map $http_upgrade $connection_upgrade { default upgrade; "" close; }
                 server { listen 18081; location / {
-                    return 200 "team:$host:$http_x_forwarded_proto:cookie=$http_cookie:auth=$http_authorization:user=$http_x_webauth_user";
+                    return 200 "team:$host:$http_x_forwarded_proto:cookie=$http_cookie:auth=$http_authorization:user=$http_x_webauth_user:org=$http_x_grafana_org_id";
                 } }
                 server { listen 18080; ''' + enabled.stdout + ''' }
                 server { listen 18082; ''' + disabled.stdout + ''' }
@@ -70,8 +70,8 @@ class TeamGrafanaEdge(unittest.TestCase):
                                 nginx -c /tmp/test-nginx.conf
                                 u=http://127.0.0.1:18080
                                 got=$(wget -qO- --header='Authorization: Basic test' --header='X-WEBAUTH-USER: test' \
-                                  --header='Cookie: grafana_session=fixture' "$u/login/google?code=synthetic")
-                                test "$got" = "team:grafana.billit.kr:https:cookie=grafana_session=fixture:auth=:user="
+                                  --header='X-Grafana-Org-Id: 2' --header='Cookie: grafana_session=fixture' "$u/login/google?code=synthetic")
+                                test "$got" = "team:grafana.billit.kr:https:cookie=grafana_session=fixture:auth=:user=:org=2"
                                 for p in api/admin/settings metrics api/health debug/pprof user/password; do
                                   wget -SO- "$u/$p" 2>&1 | grep -q '404 Not Found'
                                 done
