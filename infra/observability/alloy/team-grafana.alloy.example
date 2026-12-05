@@ -1,0 +1,24 @@
+// 비로그인 요청만 전송한다. 200이나 리다이렉트는 실패다.
+prometheus.exporter.blackbox "team_grafana" {
+  config = "{ modules: { https_team_grafana: { prober: http, timeout: 10s, http: { method: GET, valid_status_codes: [401], fail_if_not_ssl: true, no_follow_redirects: true, preferred_ip_protocol: ip4 } } } }"
+  target {
+    name    = "team-grafana"
+    address = "https://grafana.billit.kr/api/user"
+    module  = "https_team_grafana"
+  }
+}
+
+discovery.relabel "team_grafana" {
+  targets = prometheus.exporter.blackbox.team_grafana.targets
+  rule {
+    target_label = "target"
+    replacement  = "team-grafana"
+  }
+}
+
+prometheus.scrape "team_grafana" {
+  targets         = discovery.relabel.team_grafana.output
+  scrape_interval = "60s"
+  scrape_timeout  = "15s"
+  forward_to      = [prometheus.relabel.host.receiver]
+}

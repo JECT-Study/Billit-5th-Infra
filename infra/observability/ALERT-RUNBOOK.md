@@ -88,3 +88,11 @@ release 시험 환경([README](../README.md#release-환경))은 평소 꺼 두�
 `ject-release`가 켤 때 `ject_release_enabled 1`, 끌 때 `0`을 `/var/lib/ject/textfile/ject_release.prom`에 쓴다. 경보 값은 「검사 성공(180초 이내 표본) + 꺼짐」이라 켜져 있고 검사가 실패하거나 표본이 없을 때만 0이 된다. 0이 3분 이어지면 `ject-release-probe-fail`(warning)을 보낸다.
 
 2026-12-02 개발 VM에서 켜짐·정상 1, `release-be` 중지 뒤 0, 끈 뒤 1을 확인했고, 3분 전에 되돌려 실제 경보는 보내지 않았다. 제거할 때는 Alloy 파일, `PROBE_RELEASE_URL`, 경보 UID `ject-release-probe-fail`을 함께 지운다.
+
+### 팀 Grafana 비로그인 차단·인증서
+
+개발 VM의 기존 Alloy가 60초마다 팀 Grafana의 `/api/user`에 인증 정보 없이 GET을 보낸다. 정상은 인증서 검증 성공과 리다이렉트 없는 401이다. 200이면 비로그인 접근 허용 여부부터 확인한다. 3xx·5xx·TLS 실패도 비정상이다. 지표가 180초 이상 갱신되지 않으면 실패로 계산하고, 실패가 3분 지속되면 관리자 Grafana에서 경보를 보낸다. 인증서의 남은 기간은 기존 `ject-cert-expiry`(14일 미만)로 감시한다. 이 검사는 Google 로그인이나 팀원의 대시보드 권한을 확인하지 않는다.
+
+- 개발 VM에만 `alloy/team-grafana.alloy.example`을 `/etc/ject/alloy/team-grafana.alloy`로 설치하고 Alloy를 다시 읽힌다. 관리자 Prometheus에서 `probe_success{target="team-grafana"} == 1` 및 `probe_ssl_earliest_cert_expiry{target="team-grafana"} > time()`가 모두 나온 뒤 경보를 설치한다.
+- `python3 grafana/team-grafana-alerts.py`의 출력을 관리자 Grafana의 `/etc/ject/grafana/provisioning/alerting/team-grafana-rules.yaml`로 설치하고 경보 프로비저닝을 다시 읽힌다. 팀 열람용 Grafana에는 설치하지 않는다.
+- 되돌릴 때는 해당 경보 파일을 `{"apiVersion":1,"deleteRules":[{"orgId":1,"uid":"ject-team-grafana-probe-fail"}]}`로 바꿔 다시 읽히고 경보가 사라진 뒤 파일을 제거한다. 이어서 추가한 Alloy 파일만 제거하고 다시 읽힌다.
