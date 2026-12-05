@@ -77,6 +77,12 @@ BE `/readyz`가 성공해도 FE가 정상이라는 뜻은 아니다. 개발 FE�
 
 FE를 아직 배포하지 않은 환경에는 이 파일과 경보를 설치하지 않는다. 제거할 때는 해당 경보 UID `ject-fe-probe-fail`도 명시적으로 제거하고, 다른 관측 규칙은 보존한다. [응답 본문 검사 공식 설정](https://github.com/prometheus/blackbox_exporter/blob/master/CONFIGURATION.md).
 
+### 운영 FE 첫 배포 때
+
+운영 FE 배포 전에는 아래 파일을 설치하지 않는다. 첫 배포 후 `https://billit.kr/healthz`가 리디렉션 없이 200과 본문 `ok`를 반환하는지 확인한다. 개발 VM에만 `alloy/prod-fe.alloy.example`을 `/etc/ject/alloy/prod-fe.alloy`로 추가하고 기존 설정과 함께 검증한 뒤 Alloy를 다시 읽힌다. 개발 FE 설정은 유지한다.
+
+`probe_success{host="dev",target="prod-fe",job="integrations/blackbox/prod-fe"} == 1`을 확인한 뒤 `python3 grafana/fe-alerts.py --environment prod`의 출력을 관리자 Grafana 경보 디렉터리의 `prod-fe-rules.yaml`로 설치하고 경보 설정을 다시 읽힌다. 운영 FE 경보 UID는 `ject-prod-fe-probe-fail`이다. 되돌릴 때는 이 UID와 운영 FE 전용 파일만 제거한다.
+
 ## release 환경 감시
 
 release 시험 환경([README](../README.md#release-환경))은 평소 꺼 두므로, 켜져 있을 때만 접속 실패를 알린다.

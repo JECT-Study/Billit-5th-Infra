@@ -1,0 +1,24 @@
+// 운영 FE 첫 배포 확인 뒤에만 개발 관측 VM에 설치한다. 개발 FE 설정과 함께 사용한다.
+prometheus.exporter.blackbox "frontend_prod" {
+  config = "{ modules: { https_fe: { prober: http, timeout: 10s, http: { valid_status_codes: [200], fail_if_not_ssl: true, no_follow_redirects: true, preferred_ip_protocol: ip4, fail_if_body_not_matches_regexp: ['^ok[[:space:]]*$'] } } } }"
+  target {
+    name    = "prod-fe"
+    address = "https://billit.kr/healthz"
+    module  = "https_fe"
+  }
+}
+
+discovery.relabel "frontend_prod" {
+  targets = prometheus.exporter.blackbox.frontend_prod.targets
+  rule {
+    target_label = "target"
+    replacement  = "prod-fe"
+  }
+}
+
+prometheus.scrape "frontend_prod" {
+  targets         = discovery.relabel.frontend_prod.output
+  scrape_interval = "60s"
+  scrape_timeout  = "15s"
+  forward_to      = [prometheus.relabel.host.receiver]
+}

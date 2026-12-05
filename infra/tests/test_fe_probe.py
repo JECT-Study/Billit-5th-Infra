@@ -13,17 +13,20 @@ RULE = module.provisioning()['groups'][0]['rules'][0]
 EXPR = RULE['data'][0]['model']['expr']
 
 
-def fixture():
+def fixture(environment="dev"):
+    target = environment + "-fe"
     series = 'probe_success{host="dev",job="integrations/blackbox/dev-fe",target="dev-fe"}'
+    series = series.replace('dev-fe', target)
+    expr = module.provisioning(environment)['groups'][0]['rules'][0]['data'][0]['model']['expr']
     cases = [('healthy', [{'series': series, 'values': '1x6'}], 1),
              ('failed', [{'series': series, 'values': '0x6'}], 0),
              ('missing', [], 0),
              ('stale', [{'series': series, 'values': '1 _ _ _ _'}], 0),
-             ('backend_not_frontend', [{'series': series.replace('dev-fe', 'dev'), 'values': '1x6'}], 0)]
+             ('backend_not_frontend', [{'series': series.replace(target, 'dev'), 'values': '1x6'}], 0)]
     return {'evaluation_interval': '1m', 'tests': [
         {'name': name, 'interval': '1m', 'input_series': items,
-         'promql_expr_test': [{'expr': EXPR, 'eval_time': '4m',
-                              'exp_samples': [{'labels': '{target="dev-fe"}', 'value': value}]}]}
+         'promql_expr_test': [{'expr': expr, 'eval_time': '4m',
+                              'exp_samples': [{'labels': '{target="%s"}' % target, 'value': value}]}]}
         for name, items, value in cases]}
 
 
@@ -36,6 +39,18 @@ class FEProbeTests(unittest.TestCase):
         self.assertIn('PROBE_DEV_FE_URL', value)
         self.assertFalse(path.with_suffix('').exists())
 
+    def test_prod_probe_is_separate_and_opt_in(self):
+        rule = module.provisioning('prod')['groups'][0]['rules'][0]
+        self.assertNotEqual(rule['uid'], RULE['uid'])
+        expr = rule['data'][0]['model']['expr']
+        self.assertIn('target="prod-fe"', expr)
+        self.assertNotIn('dev-fe', expr)
+        path = ROOT / 'observability/alloy/prod-fe.alloy.example'
+        config = path.read_text()
+        for value in ('https://billit.kr/healthz', 'name    = "prod-fe"', '^ok[[:space:]]*$', 'valid_status_codes: [200]', 'fail_if_not_ssl: true', 'no_follow_redirects: true'):
+            self.assertIn(value, config)
+        self.assertFalse(path.with_suffix('').exists())
+
     def test_frontend_fails_independently_of_backend(self):
         self.assertEqual(RULE['for'], '3m')
         self.assertEqual(RULE['data'][1]['model']['conditions'][0]['evaluator'], {'type': 'lt', 'params': [1]})
@@ -45,6 +60,6 @@ class FEProbeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     if '--promtool-fixture' in sys.argv:
-        print(json.dumps(fixture()))
+        print(json.dumps(fixture('prod' if '--prod' in sys.argv else 'dev')))
     else:
         unittest.main()
