@@ -15,7 +15,8 @@ services:
     volumes:
       - /srv/ject/dev/nginx/conf.d:/etc/nginx/conf.d:ro
       - /srv/ject/dev/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    networks: [ject-dev-net]
+    # ject-team-grafana-edge: 팀 Grafana에 닿는 전용 내부 망(Grafana는 ject-dev-net에 없다).
+    networks: [ject-dev-net, ject-team-grafana-edge]
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/nginx-health || exit 1"]
       interval: 15s
@@ -26,4 +27,7 @@ services:
 networks:
   ject-dev-net:
     name: ject-dev-net
+    external: true
+  ject-team-grafana-edge:
+    name: ject-team-grafana-edge
     external: true

@@ -19,6 +19,10 @@ services:
       GF_SECURITY_SECRET_KEY__FILE: /run/secrets/signing-key
       GF_SECURITY_COOKIE_SECURE: "true"
       GF_SECURITY_COOKIE_SAMESITE: lax
+      # 비밀번호가 새도 데이터소스 프록시로 다른 내부 주소를 부를 수 없게 실제 읽기 프록시만 허용한다.
+      GF_SECURITY_DATA_SOURCE_PROXY_WHITELIST: team-be-read:9192
+      # 게이트웨이가 넘긴 X-Real-IP 기준으로 IP별 로그인 실패도 막는다(기본은 계정별만).
+      GF_SECURITY_DISABLE_IP_ADDRESS_LOGIN_PROTECTION: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_AUTH_BASIC_ENABLED: "false"
       GF_AUTH_PROXY_ENABLED: "false"
@@ -38,6 +42,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
       GF_LOG_LEVEL: warn
     volumes:
       - team-data:/var/lib/grafana
@@ -45,7 +50,8 @@ services:
       - /etc/ject/team-grafana/admin-provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - /etc/ject/team-grafana/dashboards:/var/lib/grafana/team-status-dashboards:ro
     secrets: [signing-key, admin-password]
-    networks: [ject-dev-net, status]
+    # 개발 앱·DB·Redis 망(ject-dev-net)에는 붙지 않는다. 개발 게이트웨이와는 전용 내부 망으로만 통한다.
+    networks: [team-edge, status]
     healthcheck:
       test: [CMD, wget, -q, -T, "4", -O, /dev/null, http://127.0.0.1:3000/api/health]
       interval: 30s
@@ -98,7 +104,9 @@ secrets:
 networks:
   status:
     internal: true
-  ject-dev-net:
+  # install-role.sh dev가 --internal로 만들고 개발 게이트웨이도 붙는다.
+  team-edge:
     external: true
+    name: ject-team-grafana-edge
   ject-obs-net:
     external: true

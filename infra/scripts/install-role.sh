@@ -89,6 +89,8 @@ dev)
   install -m 0755 "$SRC/scripts/ject-release" /opt/ject/bin/
   install -m 0755 "$SRC/compose/initdb/10-app-role.sh" /opt/ject/compose/initdb/
   docker network inspect ject-dev-net >/dev/null 2>&1 || docker network create ject-dev-net >/dev/null
+  # 팀 Grafana와 개발 게이트웨이만 쓰는 망. 외부로 나가는 경로가 없다.
+  docker network inspect ject-team-grafana-edge >/dev/null 2>&1 || docker network create --internal ject-team-grafana-edge >/dev/null
   install -d /srv/ject/dev/nginx/conf.d
   # 개발 게이트웨이는 VM 사설 IP에만 바인딩한다(ject-deploy와 compose가 같은 값을 읽음).
   [ -f /etc/ject/host.env ] || echo "DEV_BIND_IP=$(hostname -I | awk '{print $1}')" > /etc/ject/host.env
