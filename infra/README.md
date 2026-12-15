@@ -82,6 +82,17 @@ sudo ject-release reset                   # 끄고 release 데이터를 지운�
 - 컨테이너 로그는 기존 수집기가 Loki로 모은다(`service_name`이 `release-be`·`release-db`·`release-redis`).
 - 자동 배포는 하지 않는다. 켤 때 고른 이미지(기본은 지금 개발 BE 이미지)로 뜬다.
 
+## 개발 DB pg_cron
+
+개발 DB는 pg_cron이 든 `ject-postgres-cron:17.12` 이미지(`compose/postgres-cron/Dockerfile`)로 돈다. 서버의 가입 중 회원 주기 삭제(서버 `docs/operations/configuration.md` 「가입 중 회원 주기 삭제」)가 이 작업을 쓴다.
+
+- 이미지 변경: `cd /opt/ject/compose && sudo docker compose -f dev-data.yaml build postgres && sudo docker compose -f dev-data.yaml up -d postgres`(DB 재시작 한 번). 기동 설정에 `shared_preload_libraries=pg_cron`, `cron.timezone=Asia/Seoul`이 있다.
+- 등록된 작업: `postgres` DB의 `delete-expired-pending-members`, 매일 03:35 KST, `ject_dev` DB에서 `ject_dev_app` 역할로 `delete_expired_pending_members(INTERVAL '24 hours')` 실행.
+- 확인: `sudo docker exec ject-dev-data-postgres-1 psql -U ject_admin -d postgres -c "select jobname, active from cron.job" -c "select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5"`.
+- 감시: 실패는 서버 로그에 남지 않는다. 성공 로그(`event=pending_member_expired_deleted`)가 26시간 없으면 Grafana 경보 「개발 DB 가입 중 회원 정리 26시간 넘게 성공 없음」이 울린다.
+- 멈추기: `select cron.alter_job(job_id := jobid, active := false) from cron.job where jobname = 'delete-expired-pending-members';`
+- release 환경과 운영 DB에는 아직 넣지 않았다. 운영 보관 기간이 정해지면 같은 방식으로 넣는다. 운영에 넣을 때는 `ject-pg-restore-test`의 복원 이미지(`PG_IMAGE`)도 pg_cron 이미지로 맞추거나 `cron` 스키마를 비교에서 빼야 한다.
+
 ## 모니터링
 
 ```text

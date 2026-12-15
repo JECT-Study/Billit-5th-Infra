@@ -104,6 +104,12 @@ RULES = {
              '1 - ject_restore_test_last_run_success', "gt", 0, "0s", "critical",
              "월간 백업 복원 시험이 실패했습니다",
              "운영 데이터 VM: sudo cat /srv/ject/backup-status/restore-last.json, journalctl -u ject-pg-restore-test."),
+        rule("ject-dev-pgcron-stale", "개발 DB 가입 중 회원 정리 26시간 넘게 성공 없음",
+             'sum(count_over_time({host="dev", project="ject-dev-data", service="postgres"} |= "event=pending_member_expired_deleted" [26h]))',
+             "lt", 1, "10m", "warning", "개발 DB pg_cron 작업(delete-expired-pending-members)이 26시간 넘게 성공 로그를 남기지 않았습니다",
+             "pg_cron 실패는 서버 로그에 남지 않습니다. 개발 VM에서 postgres DB의 cron.job_run_details(status=failed)와 "
+             "docker logs ject-dev-data-postgres-1의 ERROR를 확인하세요. 절차는 infra/README.md 「개발 DB pg_cron」.",
+             ds=LOKI, rng=93600, nodata="Alerting"),
     ],
     "ject-access-log": [
         rule("ject-access-log-ship-stale", "접속 기록 업로드 26시간 넘게 성공 없음",

@@ -8,7 +8,9 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:17.11-bookworm
+    # pg_cron이 든 개발 전용 이미지. VM에서 docker compose build로 만든다.
+    image: ject-postgres-cron:17.12
+    build: ./postgres-cron
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 512m
@@ -20,7 +22,7 @@ services:
       APP_DB: ject_dev
       APP_ROLE: ject_dev_app
       TZ: Asia/Seoul
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "timezone=Asia/Seoul"]
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "timezone=Asia/Seoul", "-c", "shared_preload_libraries=pg_cron", "-c", "cron.timezone=Asia/Seoul"]
     secrets: [pg_admin_password, pg_app_password]
     volumes:
       - /srv/ject/dev-data/postgres:/var/lib/postgresql/data

@@ -291,6 +291,41 @@ groups:
           summary: "월간 백업 복원 시험이 실패했습니다"
           description: "운영 데이터 VM: sudo cat /srv/ject/backup-status/restore-last.json, journalctl -u ject-pg-restore-test."
         isPaused: false
+      - uid: "ject-dev-pgcron-stale"
+        title: "개발 DB 가입 중 회원 정리 26시간 넘게 성공 없음"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 93600
+              to: 0
+            datasourceUid: "loki"
+            model:
+              refId: "A"
+              expr: "sum(count_over_time({host=\"dev\", project=\"ject-dev-data\", service=\"postgres\"} |= \"event=pending_member_expired_deleted\" [26h]))"
+              queryType: "instant"
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "lt"
+                    params:
+                      - 1
+        noDataState: "Alerting"
+        execErrState: "Alerting"
+        for: "10m"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "개발 DB pg_cron 작업(delete-expired-pending-members)이 26시간 넘게 성공 로그를 남기지 않았습니다"
+          description: "pg_cron 실패는 서버 로그에 남지 않습니다. 개발 VM에서 postgres DB의 cron.job_run_details(status=failed)와 docker logs ject-dev-data-postgres-1의 ERROR를 확인하세요. 절차는 infra/README.md 「개발 DB pg_cron」."
+        isPaused: false
   - orgId: 1
     name: "ject-access-log"
     folder: "JECT"

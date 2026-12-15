@@ -88,6 +88,8 @@ dev)
   install -m 0644 "$SRC/compose/dev-data.yaml" "$SRC/compose/dev-app.yaml" "$SRC/compose/dev-gateway.yaml" "$SRC/compose/release.yaml" /opt/ject/compose/
   install -m 0755 "$SRC/scripts/ject-release" /opt/ject/bin/
   install -m 0755 "$SRC/compose/initdb/10-app-role.sh" /opt/ject/compose/initdb/
+  install -d /opt/ject/compose/postgres-cron
+  install -m 0644 "$SRC/compose/postgres-cron/Dockerfile" /opt/ject/compose/postgres-cron/
   docker network inspect ject-dev-net >/dev/null 2>&1 || docker network create ject-dev-net >/dev/null
   # 팀 Grafana와 개발 게이트웨이만 쓰는 망. 외부로 나가는 경로가 없다.
   docker network inspect ject-team-grafana-edge >/dev/null 2>&1 || docker network create --internal ject-team-grafana-edge >/dev/null
