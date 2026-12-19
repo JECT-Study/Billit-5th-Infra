@@ -139,6 +139,12 @@ loki.process "mask" {
     expression          = "(?i)(analyzeResult|receipt_raw|raw_receipt|ocr_raw|ocr_text)"
     drop_counter_reason = "receipt_raw"
   }
+  // 운영 DB 상태 확인(pg_isready, 컨테이너 안 127.0.0.1)이 10초마다 남기는 접속 기록 4줄을 버린다.
+  // 사람이 127.0.0.1로 접속하면 application_name이 달라 "connection authorized" 줄은 남는다.
+  stage.drop {
+    expression          = "client=127\\.0\\.0\\.1 LOG:  (connection received:|connection authenticated: user=\"ject_admin\"|connection authorized: .*application_name=pg_isready|disconnection: .*user=ject_admin database=postgres )"
+    drop_counter_reason = "pg_healthcheck"
+  }
   stage.replace {
     expression = "(?i)\\bbearer\\s+([A-Za-z0-9._~+/=-]+)"
     replace    = "[REDACTED]"

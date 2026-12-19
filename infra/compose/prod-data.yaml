@@ -37,6 +37,9 @@ services:
       - password_encryption=scram-sha-256
       - -c
       - log_min_duration_statement=1000
+      # 제약 위반 오류의 DETAIL에는 사용자가 입력한 값이 들어 있어 로그에서 뺀다.
+      - -c
+      - log_error_verbosity=terse
       - -c
       - log_connections=on
       - -c
