@@ -4,6 +4,7 @@
 #       registry-user를 주면 stdin의 토큰으로 이번 pull만 로그인한다(서버에 레지스트리 로그인을 남기지 않음)
 #   ject-deploy rollback <prod|dev> <be|fe> [actor]      직전 성공 이미지로
 #   ject-deploy status   <prod|dev>
+# be는 새 이미지의 예비 앱(be-standby)을 먼저 띄워 요청을 받게 한 뒤 교체한다(배포 중 502 없음, deploy.conf ZERO_DOWNTIME=0이면 끔).
 # 같은 환경 동시 배포는 막고(flock), digest 고정 이미지만 받는다. 올린 뒤 healthcheck + /readyz가 안 되면
 # 이전 이미지로 되돌린다. 기록은 deploy-history.jsonl. DB/Redis/nginx는 건드리지 않는다.
 set -euo pipefail
@@ -17,9 +18,12 @@ MIN_FREE_PCT="${MIN_FREE_PCT:-15}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
 DEPLOY_LOCK_TIMEOUT="${DEPLOY_LOCK_TIMEOUT:-600}"
 KEEP_IMAGES="${KEEP_IMAGES:-3}"
+DNS_SETTLE="${DNS_SETTLE:-12}"
+STANDBY_HOLD="${STANDBY_HOLD:-30}"
 
 die() { echo "ject-deploy: $*" >&2; exit 1; }
-log() { echo "[$(date '+%F %T%z')] $*"; }
+# 화면과 함께 journal에도 남긴다(Alloy가 unit=ject-deploy로 Loki에 보낸다).
+log() { echo "[$(date '+%F %T%z')] $*"; logger -t ject-deploy -- "$*" 2>/dev/null || true; }
 
 [ "$(id -u)" -eq 0 ] || die "root(sudo)로 실행해야 한다"
 CMD="${1:-}"; ENVN="${2:-}"
@@ -93,7 +97,7 @@ fe_routing_preflight() {   # service: 최초 FE 배포 전에 운영자가 준�
 
 ready_checks() {   # service
   local svc="$1" cid status upstream ready_path
-  cid="$(compose ps -q "$svc")"
+  cid="$(compose ps -q "$svc" | head -1)"
   [ -n "$cid" ] || { log "컨테이너 없음"; return 1; }
   status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid")"
   [ "$status" = healthy ] || { log "healthcheck 상태: $status"; return 1; }
@@ -121,10 +125,55 @@ ready_checks() {   # service
   return 0
 }
 
+running_image() {   # service: 지금 떠 있는 컨테이너의 이미지 참조(없으면 빈 값)
+  local cid; cid="$(compose ps -q "$1" 2>/dev/null | head -1)"
+  [ -n "$cid" ] && docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || true
+}
+
+be_healthy() {
+  local cid; cid="$(compose ps -q be 2>/dev/null | head -1)"
+  [ -n "$cid" ] && [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)" = healthy ]
+}
+
+standby_down() { compose --profile standby rm -sf be-standby >/dev/null 2>&1 || true; }
+
+# 예비 앱을 새 이미지로 띄워 준비될 때까지 기다린다. 실패하면 지우고 1을 돌려준다(운영 중인 be는 건드리지 않음).
+standby_up() {   # image
+  local cid ok=0
+  standby_down
+  JECT_BE_STANDBY_IMAGE="$1" compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" be-standby \
+    || { log "예비 앱 기동 실패"; standby_down; return 1; }
+  cid="$(JECT_BE_STANDBY_IMAGE="$1" compose --profile standby ps -q be-standby | head -1)"
+  for _ in $(seq 1 30); do
+    if docker exec "$GATEWAY" wget -q -T 3 -O /dev/null "http://$(docker inspect -f '{{.Name}}' "$cid" | tr -d /):8080/readyz"; then ok=1; break; fi
+    sleep 2
+  done
+  [ "$ok" = 1 ] || { log "예비 앱 readiness 실패"; standby_down; return 1; }
+}
+
 switch_to() {   # service var image
-  set_release "$2" "$3" || return 1
-  compose up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1" || return 1
-  ready_checks "$1"
+  local rc=0
+  # 이미 그 이미지로 정상 동작 중이면 다시 띄우지 않는다(예비 앱 단계에서 실패한 뒤의 복구 호출).
+  if [ "$1" = be ] && [ "$(running_image be)" = "$3" ] && be_healthy; then
+    set_release "$2" "$3" || return 1
+    ready_checks "$1"; return
+  fi
+  # 무중단 교체: be가 정상일 때만 예비 앱을 먼저 띄운다. be가 죽어 있으면(첫 배포·복구) 바로 교체한다.
+  # Nginx는 `be` 이름의 주소를 10초 동안 기억한다(nginx.conf resolver valid=10s). 새로 뜬 컨테이너를 알기 전에
+  # 기존 컨테이너를 내리면 그 사이 요청이 502가 되므로, 띄운 뒤와 내리기 전에 DNS_SETTLE초를 기다린다.
+  local standby=0
+  if [ "$1" = be ] && [ "${ZERO_DOWNTIME:-1}" = 1 ] && be_healthy; then
+    standby_up "$3" || return 1
+    standby=1; sleep "$DNS_SETTLE"
+  fi
+  set_release "$2" "$3" || { standby_down; return 1; }
+  compose up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1" && ready_checks "$1" || rc=1
+  if [ "$standby" = 1 ]; then
+    # 방금 뜬 앱은 첫 요청들이 느리다. 예비 앱과 요청을 나눠 받게 잠시 함께 둔다.
+    [ "$rc" = 0 ] && sleep "$STANDBY_HOLD"
+    standby_down
+  fi
+  return "$rc"
 }
 
 prune_old_images() {   # repo(digest 제외)

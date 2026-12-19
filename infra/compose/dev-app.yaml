@@ -36,6 +36,38 @@ services:
       - "127.0.0.1:18081:8081"
     logging: *logging
 
+
+  # 배포 중에만 뜨는 예비 앱. 새 이미지로 먼저 띄워 `be` 이름으로 요청을 받게 한 뒤 be를 교체하고 지운다(ject-deploy).
+  # 지표 포트는 내보내지 않는다(be와 겹침). 평소에는 없다.
+  be-standby:
+    image: ${JECT_BE_STANDBY_IMAGE:-busybox:stable}
+    profiles: [standby]
+    restart: "no"
+    stop_grace_period: 30s
+    mem_limit: 1024m
+    # 0.30에서는 기동이 115초라 배포 대기(180초)·상태 검사 여유가 적었다. 0.50에서 67초, 추적 에이전트를 붙여도 88초(2026-11-26 실측).
+    cpus: 0.50
+    env_file:
+      - /srv/ject/secrets/dev-be.env
+      - path: /srv/ject/secrets/dev-be-auth.env   # 소셜 로그인·JWT 값. setup-secrets.sh가 덮어쓰지 않게 따로 둔다
+        required: false
+      # 추적(선택): 이 파일이 있으면 OTel Java 에이전트를 붙인다. 지우고 다시 배포하면 꺼진다(observability/otel/README.md).
+      - path: /etc/ject/dev-be-otel.env
+        required: false
+    environment:
+      APP_ENV: dev
+      SPRING_PROFILES_ACTIVE: dev
+      PORT: "8080"
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError"
+    secrets: [redis_password]
+    volumes:
+      - /opt/ject/otel/agent:/otel:ro
+    networks:
+      ject-dev-net:
+        aliases: [be]
+    logging: *logging
+
   fe:
     image: ${JECT_FE_IMAGE:-busybox:stable}
     profiles: [fe]

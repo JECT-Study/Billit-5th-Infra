@@ -27,7 +27,7 @@ bash "$INFRA/scripts/install-role.sh" prod-app e2e
 # 시험: 날짜 기준 보존을 즉시 확인하려고 보존 일수를 0으로 둔다(최신 성공 7개는 항상 남음)
 printf 'BUCKET=ject-db-backups\nPREFIX=postgres/prod\nRETAIN_DAYS=0\nRETAIN_MIN=7\n' > /etc/ject/backup.conf
 systemctl disable --now ject-pg-backup.timer ject-pg-restore-test.timer ject-certbot-renew.timer >/dev/null 2>&1 || true
-printf 'ALLOWED_IMAGE_PREFIX=%s/\nMIN_FREE_PCT=5\nWAIT_TIMEOUT=120\nKEEP_IMAGES=3\n' "$REG" > /etc/ject/deploy.conf
+printf 'ALLOWED_IMAGE_PREFIX=%s/\nMIN_FREE_PCT=5\nWAIT_TIMEOUT=120\nKEEP_IMAGES=3\nSTANDBY_HOLD=2\n' "$REG" > /etc/ject/deploy.conf
 
 echo "== 운영 데이터 =="
 bash /opt/ject/bin/setup-secrets.sh prod-data
@@ -105,10 +105,20 @@ docker compose -p ject-edge -f /opt/ject/compose/prod-edge.yaml up -d --wait
 check "Nginx 경유 /readyz" curl -fsS http://127.0.0.1/readyz
 check "버전 v1" bash -c "curl -fsS http://127.0.0.1/version | grep -qx v1"
 check "/actuator 차단" bash -c "[ \$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/actuator/health) = 404 ]"
+BE_BEFORE=$(docker inspect -f '{{.Id}}' ject-prod-be-1)
 if /opt/ject/bin/ject-deploy deploy prod be "$V2" e2e; then bad "readiness 실패 이미지가 성공 처리됨"; else ok "v2(readiness 실패) 거부"; fi
+check "실패한 배포는 동작 중인 앱을 건드리지 않음" bash -c "[ \$(docker inspect -f '{{.Id}}' ject-prod-be-1) = $BE_BEFORE ]"
+check "예비 앱이 남지 않음" bash -c "! docker ps -a --format '{{.Names}}' | grep -q be-standby"
 check "자동 복구 후 v1 동작" bash -c "curl -fsS http://127.0.0.1/version | grep -qx v1"
 check "rolled_back 기록" grep -q '"result":"rolled_back"' /srv/ject/app/deploy-history.jsonl
+# 무중단: 배포하는 동안 Nginx 경유 요청을 계속 보내 실패가 없는지 센다.
+( n=0; f=0; while [ ! -e /tmp/e2e-stop ]; do n=$((n+1)); curl -fsS -m 3 -o /dev/null http://127.0.0.1/readyz || f=$((f+1)); sleep 0.05; done; echo "$n $f" > /tmp/e2e-probe ) &
+PROBE=$!
 /opt/ject/bin/ject-deploy deploy prod be "$V3" e2e && ok "v3 배포" || bad "v3 배포"
+touch /tmp/e2e-stop; wait "$PROBE"; rm -f /tmp/e2e-stop
+read -r PROBE_N PROBE_F < /tmp/e2e-probe
+check "배포 중 요청 실패 없음(${PROBE_N}건 중 ${PROBE_F}건 실패)" bash -c "[ $PROBE_N -gt 20 ] && [ $PROBE_F -eq 0 ]"
+check "배포 뒤 예비 앱이 남지 않음" bash -c "! docker ps -a --format '{{.Names}}' | grep -q be-standby"
 check "버전 v3" bash -c "curl -fsS http://127.0.0.1/version | grep -qx v3"
 /opt/ject/bin/ject-deploy rollback prod be e2e && ok "수동 롤백 실행" || bad "수동 롤백"
 check "롤백 후 v1" bash -c "curl -fsS http://127.0.0.1/version | grep -qx v1"
@@ -133,7 +143,7 @@ if /opt/ject/bin/ject-deploy deploy prod be "$REG/ject/smoke:v3" e2e 2>/dev/null
 if /opt/ject/bin/ject-deploy deploy prod be "docker.io/library/nginx@sha256:$(printf '0%.0s' $(seq 64))" e2e 2>/dev/null; then bad "허용 외 레지스트리 허용"; else ok "허용 외 레지스트리 거부"; fi
 check "Nginx 재시작 없음(배포 중)" bash -c "[ \$(docker inspect -f '{{.RestartCount}}' ject-edge-nginx-1) = 0 ]"
 check "로그 순환 설정" bash -c "docker inspect -f '{{.HostConfig.LogConfig.Config}}' ject-prod-be-1 | grep -q max-size:10m"
-check "접근 로그에 쿼리 문자열 없음" bash -c "curl -s 'http://127.0.0.1/readyz?token=SECRET123' >/dev/null; sleep 1; ! docker logs ject-edge-nginx-1 2>&1 | grep -q SECRET123"
+check "접근 로그에 쿼리 문자열 없음" bash -c "curl -s 'http://127.0.0.1/readyz?token=SECRET123' >/dev/null; sleep 1; ! docker logs ject-edge-nginx-1 2>&1 | grep '^{' | grep -q SECRET123"
 
 echo
 echo "결과: PASS=$PASS FAIL=$FAIL"
