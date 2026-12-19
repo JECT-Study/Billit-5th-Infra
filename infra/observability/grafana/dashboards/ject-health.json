@@ -510,7 +510,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum by(status, code, fields, auth) (count_over_time({service=\"be\", host=~\"$host\"} |= \"error_code\" | json status=\"status\", code=\"error_code\", fields=\"error_fields\", auth=\"auth_failure\" | code!=\"\" [$__range]))",
+     "expr": "sum by(status, code, fields, auth) (count_over_time({service=\"be\", host=~\"$host\"} |= \"error_code\" | json status=\"status\", code=\"error_code\", fields=\"error_fields\", auth=\"auth_failure\" | code!=\"\" | label_format auth=`{{regexReplaceAll \" at .*\" .auth \"\"}}` [$__range]))",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -588,7 +588,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum by(event, provider, reason) (count_over_time({service=\"be\", host=~\"$host\"} |~ \"event=(social_id_token|refresh_token)_rejected\" | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" | regexp \"provider=(?P<provider>[A-Z]+)\" | regexp \"reason=(?P<reason>.+?)( sessionId=.*)?$\" [$__range]))",
+     "expr": "sum by(event, provider, reason) (count_over_time({service=\"be\", host=~\"$host\"} |~ \"event=(social_id_token|refresh_token)_rejected\" | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" | regexp \"provider=(?P<provider>[A-Z]+)\" | regexp \"reason=(?P<reason>.+?)( at .*| sessionId=.*)?$\" [$__range]))",
      "instant": true,
      "range": false,
      "queryType": "instant"

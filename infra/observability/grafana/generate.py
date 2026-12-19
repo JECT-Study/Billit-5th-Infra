@@ -859,12 +859,12 @@ def health():
          w=12, h=9, ds=LOKI, unit="short", field=BARS_FIELD, options=TS_LIST)
 
     b.row("요청을 왜 거절했나")
-    req = f'{be} |= "error_code" | json status="status", code="error_code", fields="error_fields", auth="auth_failure" | code!=""'
+    req = f'{be} |= "error_code" | json status="status", code="error_code", fields="error_fields", auth="auth_failure" | code!="" | label_format auth=`{{{{regexReplaceAll " at .*" .auth ""}}}}`'
     counts("오류 코드·이유", f'sum by(status, code, fields, auth) (count_over_time({req} [$__range]))',
            {"status": "상태", "code": "오류 코드", "fields": "틀린 필드", "auth": "인증 실패 이유"}, 14)
     counts("로그인·토큰 갱신 거절",
            f'sum by(event, provider, reason) (count_over_time({be} |~ "event=(social_id_token|refresh_token)_rejected" | json message="message" '
-           '| regexp "event=(?P<event>[a-z_]+)" | regexp "provider=(?P<provider>[A-Z]+)" | regexp "reason=(?P<reason>.+?)( sessionId=.*)?$" [$__range]))',
+           '| regexp "event=(?P<event>[a-z_]+)" | regexp "provider=(?P<provider>[A-Z]+)" | regexp "reason=(?P<reason>.+?)( at .*| sessionId=.*)?$" [$__range]))',
            {"event": "이벤트", "provider": "제공자", "reason": "이유"}, 10)
 
     b.row("외부 서비스 호출 (Gemini·Expo·카카오·애플·환율)")
