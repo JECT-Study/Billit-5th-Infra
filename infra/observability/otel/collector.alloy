@@ -1,7 +1,8 @@
 // 개발 VM 전용 opt-in. 받는 service는 합성 시험용 infra-validation과 개발 BE(billit-be)뿐이다.
 // 그 밖의 service와 links 있는 span은 폐기. 원문 로그/debug exporter 없음.
 // billit-be는 span 이름(라우트 패턴·저장소 메서드·SQL 동작)과 http.route, DB 동작·테이블 이름까지 남긴다.
-// URL·쿼리·본문·SQL 문·식별자·예외 메시지·이벤트는 어느 service든 남기지 않는다.
+// 실패 원인을 찾도록 예외 클래스 이름, 오류 종류(error.type), 외부로 나간 호출의 호스트 이름도 남긴다.
+// URL·쿼리·본문·SQL 문·식별자·예외 메시지·스택·예외가 아닌 이벤트는 어느 service든 남기지 않는다.
 // HTTP endpoint는 컨테이너 내부; Compose는 호스트 루프백만 공개한다.
 logging { level = "warn" }
 
@@ -33,7 +34,7 @@ otelcol.processor.filter "reject_links" {
   error_mode = "propagate"
   traces {
     span = [`Len(links) > 0`, `resource.attributes["service.name"] != "infra-validation" and resource.attributes["service.name"] != "billit-be"`]
-    spanevent = [`true`]
+    spanevent = [`name != "exception" or resource.attributes["service.name"] != "billit-be"`]
   }
   output {
     traces = [otelcol.processor.tail_sampling.drop_health.input]
@@ -85,7 +86,9 @@ otelcol.processor.transform "sanitize" {
       `set(name, "operation") where resource.attributes["service.name"] != "billit-be" or not IsMatch(name, "^[A-Za-z0-9 ._/{}*:$-]{1,120}$")`,
       `set(trace_state, "")`,
       `set(status.message, "")`,
-      `keep_keys(attributes, ["http.request.method", "http.response.status_code", "db.system", "http.route", "db.system.name", "db.operation.name", "db.collection.name"])`,
+      `keep_keys(attributes, ["http.request.method", "http.response.status_code", "db.system", "http.route", "db.system.name", "db.operation.name", "db.collection.name", "error.type", "server.address"])`,
+      `delete_key(attributes, "error.type") where resource.attributes["service.name"] != "billit-be" or not IsMatch(attributes["error.type"], "^[A-Za-z0-9_.$]{1,160}$")`,
+      `delete_key(attributes, "server.address") where resource.attributes["service.name"] != "billit-be" or kind != SPAN_KIND_CLIENT or not IsMatch(attributes["server.address"], "^[a-z0-9.-]{1,120}$")`,
       `delete_key(attributes, "http.route") where resource.attributes["service.name"] != "billit-be" or not IsMatch(attributes["http.route"], "^/[A-Za-z0-9._/{}*-]{0,119}$")`,
       `delete_key(attributes, "db.system.name") where resource.attributes["service.name"] != "billit-be" or (attributes["db.system.name"] != "postgresql" and attributes["db.system.name"] != "redis")`,
       `delete_key(attributes, "db.operation.name") where resource.attributes["service.name"] != "billit-be" or not IsMatch(attributes["db.operation.name"], "^[A-Za-z ]{1,32}$")`,
@@ -94,6 +97,13 @@ otelcol.processor.transform "sanitize" {
       `delete_key(attributes, "db.system") where attributes["db.system"] != "postgresql" and attributes["db.system"] != "redis"`,
       `delete_key(attributes, "http.response.status_code") where not IsInt(attributes["http.response.status_code"])`,
       `delete_key(attributes, "http.response.status_code") where attributes["http.response.status_code"] != nil and (attributes["http.response.status_code"] < 100 or attributes["http.response.status_code"] > 599)`,
+    ]
+  }
+  trace_statements {
+    context = "spanevent"
+    statements = [
+      `keep_keys(attributes, ["exception.type"])`,
+      `delete_key(attributes, "exception.type") where not IsMatch(attributes["exception.type"], "^[A-Za-z0-9_.$]{1,160}$")`,
     ]
   }
   output {

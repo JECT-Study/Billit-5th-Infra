@@ -36,7 +36,40 @@
         "basicAuthPassword": "$TEAM_BE_READ_PASSWORD"
       },
       "jsonData": {
-        "maxLines": 1000
+        "maxLines": 1000,
+        "derivedFields": [
+          {
+            "name": "trace_id",
+            "matcherRegex": "\"trace_id\":\"(\\w+)\"",
+            "datasourceUid": "ject-tempo-dev",
+            "url": "$${__value.raw}",
+            "urlDisplayLabel": "추적 보기"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BE Tempo(개발 추적)",
+      "uid": "ject-tempo-dev",
+      "type": "tempo",
+      "orgId": 1,
+      "access": "proxy",
+      "url": "http://team-be-read:9192/tempo",
+      "editable": false,
+      "isDefault": false,
+      "basicAuth": true,
+      "basicAuthUser": "team-be-reader",
+      "secureJsonData": {
+        "basicAuthPassword": "$TEAM_BE_READ_PASSWORD"
+      },
+      "jsonData": {
+        "tracesToLogsV2": {
+          "datasourceUid": "be-loki",
+          "spanStartTimeShift": "-5m",
+          "spanEndTimeShift": "5m",
+          "customQuery": true,
+          "query": "{host=\"dev\", service=\"be\"} |= \"$${__trace.traceId}\""
+        }
       }
     }
   ]

@@ -13,6 +13,26 @@ prometheus.scrape "obs" {
   forward_to      = [prometheus.relabel.host.receiver]
 }
 
+// 추적 경로(앱 → 수집기 → Tempo)가 span을 거절하거나 잃는지 본다. 필요한 지표만 남긴다.
+prometheus.scrape "otel" {
+  targets = [
+    {"__address__" = "127.0.0.1:12346", "component" = "trace-collector"},
+    {"__address__" = "127.0.0.1:3200", "component" = "tempo"},
+  ]
+  job_name        = "otel"
+  scrape_interval = "60s"
+  forward_to      = [prometheus.relabel.otel.receiver]
+}
+
+prometheus.relabel "otel" {
+  rule {
+    source_labels = ["__name__"]
+    regex         = "up|process_resident_memory_bytes|otelcol_receiver_(accepted|refused)_spans_total|otelcol_exporter_(sent|send_failed|enqueue_failed)_spans_total|otelcol_exporter_queue_size|otelcol_processor_tail_sampling_sampling_trace_dropped_too_early_total|tempo_distributor_spans_received_total|tempo_discarded_spans_total"
+    action        = "keep"
+  }
+  forward_to = [prometheus.relabel.host.receiver]
+}
+
 prometheus.exporter.blackbox "public" {
   config = "{ modules: { https_ready: { prober: http, timeout: 10s, http: { valid_status_codes: [200], fail_if_not_ssl: true, no_follow_redirects: true, preferred_ip_protocol: ip4 } } } }"
   target {

@@ -87,7 +87,7 @@ services:
     volumes:
       - /etc/ject/team-grafana/be-read.conf:/etc/nginx/conf.d/default.conf:ro
       - /etc/ject/team-grafana/be-read.htpasswd:/etc/nginx/team-be.htpasswd:ro
-    networks: [status, ject-obs-net]
+    networks: [status, ject-obs-net, traces]
     logging:
       driver: json-file
       options: {max-size: "5m", max-file: "2"}
@@ -110,3 +110,7 @@ networks:
     name: ject-team-grafana-edge
   ject-obs-net:
     external: true
+  # 추적 저장소(Tempo)가 있는 내부 네트워크. ject-otel이 먼저 떠 있어야 한다.
+  traces:
+    external: true
+    name: ject-otel_traces

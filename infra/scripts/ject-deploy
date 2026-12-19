@@ -151,10 +151,11 @@ standby_up() {   # image
   [ "$ok" = 1 ] || { log "예비 앱 readiness 실패"; standby_down; return 1; }
 }
 
-switch_to() {   # service var image
+switch_to() {   # service var image [recover]
   local rc=0
-  # 이미 그 이미지로 정상 동작 중이면 다시 띄우지 않는다(예비 앱 단계에서 실패한 뒤의 복구 호출).
-  if [ "$1" = be ] && [ "$(running_image be)" = "$3" ] && be_healthy; then
+  # 예비 앱 단계에서 실패한 뒤의 복구면 be는 이전 이미지로 정상 동작 중이다. 다시 띄우지 않는다.
+  # 일반 배포는 같은 이미지라도 다시 띄운다(환경변수·compose 변경 반영).
+  if [ "${4:-}" = recover ] && [ "$1" = be ] && [ "$(running_image be)" = "$3" ] && be_healthy; then
     set_release "$2" "$3" || return 1
     ready_checks "$1"; return
   fi
@@ -256,7 +257,7 @@ if switch_to "$SVC" "$VAR" "$NEW"; then
 fi
 
 log "새 이미지 검증 실패 — 이전 이미지로 복구"
-if [ -n "$PREV" ] && switch_to "$SVC" "$VAR" "$PREV"; then
+if [ -n "$PREV" ] && switch_to "$SVC" "$VAR" "$PREV" recover; then
   record rolled_back "$SVC" "$PREV" "$NEW" "$ACTOR" "새 이미지 실패, 이전 이미지 복구 확인"
   die "배포 실패: 이전 이미지($PREV)로 복구했고 상태 확인을 통과했다"
 fi

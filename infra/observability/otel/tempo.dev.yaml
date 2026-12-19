@@ -24,9 +24,9 @@ backend_worker:
 overrides:
   defaults:
     ingestion:
-      rate_limit_bytes: 4096
+      rate_limit_bytes: 65536
       burst_size_bytes: 1048576
-      max_traces_per_user: 100
+      max_traces_per_user: 1000
     global:
       max_bytes_per_trace: 262144
 usage_report:

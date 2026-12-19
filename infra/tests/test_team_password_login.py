@@ -38,7 +38,7 @@ class PasswordLogin(unittest.TestCase):
                       (ROOT/'scripts/install-role.sh').read_text())
         root = ROOT/'observability/team-grafana/admin-provisioning'
         ds = json.loads((root/'datasources/admin.yaml').read_text())['datasources']
-        self.assertEqual({(i['orgId'], i['uid']) for i in ds}, {(1,'be-prom'),(1,'be-loki')})
+        self.assertEqual({(i['orgId'], i['uid']) for i in ds}, {(1,'be-prom'),(1,'be-loki'),(1,'ject-tempo-dev')})
         self.assertEqual({i['url'].split('/')[2] for i in ds}, {env['GF_SECURITY_DATA_SOURCE_PROXY_WHITELIST']})
         providers = json.loads((root/'dashboards/admin.yaml').read_text())['providers']
         self.assertEqual([(i['orgId'],i['options']['path'].split('/')[-1]) for i in providers],[(1,'be')])

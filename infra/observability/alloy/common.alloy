@@ -107,13 +107,19 @@ loki.source.docker "compose" {
 loki.relabel "journal" {
   forward_to = []
   rule {
-    source_labels = ["__journal__systemd_unit", "__journal__transport", "__journal_syslog_identifier"]
+    source_labels = ["__journal__systemd_unit", "__journal__transport", "__journal_syslog_identifier", "__journal_unit"]
     separator     = ";"
-    regex         = "(ject-[^;]*|docker\\.service);.*|[^;]*;kernel;.*|.*;ject-deploy"
+    regex         = "(ject-[^;]*|docker\\.service);.*|[^;]*;kernel;.*|[^;]*;[^;]*;ject-deploy;.*|init\\.scope;[^;]*;[^;]*;(ject-.*|docker\\.service)"
     action        = "keep"
   }
   rule {
     source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+  // "Failed with result" 같은 시작·실패 줄은 systemd가 남긴다. 대상 작업 이름으로 unit을 바꾼다.
+  rule {
+    source_labels = ["__journal_unit"]
+    regex         = "(.+)"
     target_label  = "unit"
   }
   rule {
@@ -143,6 +149,11 @@ loki.process "journal" {
   stage.drop {
     expression          = "^(br-[0-9a-f]+: port|veth[0-9a-f]+|device veth|IPv6: ADDRCONF|docker0: port|audit: )"
     drop_counter_reason = "kernel_netdev"
+  }
+  // 1~2분마다 도는 작업의 정상 시작·종료 줄은 버리고 실패 줄만 남긴다.
+  stage.drop {
+    expression          = "^(Starting |Finished |Started |[^ ]+: (Deactivated successfully|Consumed ))"
+    drop_counter_reason = "unit_ok"
   }
   forward_to = [loki.relabel.require_job.receiver]
 }

@@ -224,6 +224,21 @@ RULES = {
              f"{HOST} {{{{ $labels.container }}}} DB가 지표 조회에 응답하지 않음",
              "sudo docker ps, sudo docker logs --tail 100 <컨테이너>로 DB 상태를 확인하세요."),
     ],
+    "ject-trace": [
+        rule("ject-trace-loss", "추적 유실",
+             " + ".join(f'(sum by(host) (increase({m}[10m])) or on(host) 0 * sum by(host) (otelcol_receiver_accepted_spans_total))' for m in
+                        ("otelcol_receiver_refused_spans_total", "otelcol_exporter_send_failed_spans_total",
+                         "otelcol_exporter_enqueue_failed_spans_total", "tempo_discarded_spans_total")),
+             "gt", 0, "0s", "warning",
+             f"{HOST} 추적 {VAL}건이 저장되지 않음",
+             "수집기나 Tempo가 거절했습니다. journalctl -u ject-otel과 tempo_discarded_spans_total의 reason을 확인하세요."),
+        rule("ject-trace-silent", "추적이 들어오지 않음",
+             f'({expected(["dev"])}) unless on(host) (sum by(host) (increase(otelcol_receiver_accepted_spans_total[10m])) > 0)',
+             "gt", 0, "15m", "warning",
+             f"{HOST} 앱 추적이 10분 넘게 들어오지 않음",
+             "상태 확인 요청도 추적을 만들므로 평소에는 0이 아닙니다. systemctl status ject-otel과 "
+             "/etc/ject/dev-be-otel.env, 앱 컨테이너의 otel.javaagent 로그를 확인하세요."),
+    ],
     "ject-edge": [
         rule("ject-nginx-5xx", "Nginx 5xx 응답",
              'sum by(host, status) (count_over_time({service="nginx"} | json status="status", path="path" | status >= 500 '
@@ -927,6 +942,28 @@ def health():
     b.ts("작업별 걸린 시간(최대)", [q(f'max by(code_function) ({ts}_max{sel})', "{{code_function}}")], w=8, unit="s", options=TS_LIST)
     b.ts("기다리는 푸시·이벤트 작업", [q('executor_queued_tasks{host=~"$host", name!="taskScheduler"}', "{{name}}")], w=8, unit="short",
          options=TS_LIST, desc="계속 쌓이면 푸시가 늦어지거나 빠집니다.")
+
+    b.row("컨테이너·DB (모든 서버, 1분마다 기록)")
+    b.ts("컨테이너 메모리(상한 대비)", [q('100 * ject_container_memory_bytes / on(host, container) (ject_container_memory_limit_bytes > 0)', "{{container}}")],
+         w=12, unit="percent", options=TS_LIST, desc="100%에 닿으면 강제 종료됩니다.")
+    b.ts("컨테이너 CPU(1코어=100%)", [q('ject_container_cpu_percent', "{{container}}")], w=12, unit="percent", options=TS_LIST)
+    b.ts("저절로 다시 시작한 횟수(15분)", [q('increase(ject_container_restart_count[15m]) > 0', "{{container}}")], w=8, unit="short",
+         field=BARS_FIELD, options=TS_LIST, desc="배포는 세지 않습니다. 값이 있으면 죽어서 다시 뜬 것입니다.")
+    b.ts("DB 연결 수", [q('ject_pg_connections', "{{host}} {{state}}"), q('ject_pg_max_connections', "{{host}} 최대")], w=8, unit="short", options=TS_LIST)
+    b.ts("오래 열린 트랜잭션·잠금 대기", [q('ject_pg_oldest_transaction_seconds', "{{host}} 트랜잭션(초)"),
+                                q('ject_pg_lock_waiting', "{{host}} 잠금 대기(건)")], w=8, unit="short", options=TS_LIST)
+    b.panel("logs", "느린 쿼리(개발 0.5초·운영 1초 이상)·잠금 대기",
+            [q('{service="postgres"} |~ "duration: [0-9.]+ ms|still waiting for|acquired .*Lock"')], w=24, h=8, ds=LOKI,
+            options={"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
+                     "prettifyLogMessage": False, "dedupStrategy": "none"})
+
+    b.row("배포·서버 작업·추적")
+    b.panel("logs", "배포 기록과 서버 작업 실패",
+            [q('{job="systemd"} |~ "(?i)deploy |rollback|성공|실패|fail|error|oom|out of memory"')], w=16, h=8, ds=LOKI,
+            options={"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
+                     "prettifyLogMessage": False, "dedupStrategy": "none"})
+    b.ts("추적 수신·거절(5분)", [q('sum(increase(otelcol_receiver_accepted_spans_total[5m]))', "받음"),
+                          q('sum(increase(otelcol_receiver_refused_spans_total[5m]))', "거절")], w=8, unit="short", options=TS_LIST)
 
     b.row("원본 로그")
     b.panel("logs", "오류·경고 로그", [q(f'{warn} | json message="message", rid="requestId" | line_format `{{{{.level}}}} {{{{.message}}}} 요청 {{{{.rid}}}}`')],

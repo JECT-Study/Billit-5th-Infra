@@ -111,7 +111,7 @@ Grafana Explore에서는 `{resource.service.name="billit-be"}`로 본다.
 로그와 추적은 서로 넘어갈 수 있다. agent가 로그 JSON에 `trace_id`를 넣는다(`OTEL_INSTRUMENTATION_LOGBACK_MDC_ENABLED=true`).
 - 로그 → 추적: Loki 데이터 소스의 derived field(`provisioning/datasources/ject.yaml`). 로그 줄을 펼치면 「추적 보기」가 나온다.
 - 추적 → 로그: Tempo 데이터 소스의 `tracesToLogsV2`(`tempo-datasource.yaml`). span에서 같은 `trace_id`가 찍힌 개발 BE 로그를 연다.
-추적 보관은 6시간이라 그보다 오래된 로그의 링크는 열리지 않는다.
+추적 보관은 72시간이라 그보다 오래된 로그의 링크는 열리지 않는다.
 
 ## 검증과 롤백
 

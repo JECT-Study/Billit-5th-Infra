@@ -102,7 +102,9 @@ class ComposeTests(unittest.TestCase):
     def test_collector_accepts_only_two_services_and_drops_raw_fields(self):
         config = (ROOT / 'observability/otel/collector.alloy').read_text()
         self.assertIn('!= "infra-validation" and resource.attributes["service.name"] != "billit-be"', config)
-        self.assertIn('spanevent = [`true`]', config)
+        self.assertIn('spanevent = [`name != "exception" or resource.attributes["service.name"] != "billit-be"`]', config)
+        self.assertIn('`keep_keys(attributes, ["exception.type"])`', config)
+        self.assertIn('kind != SPAN_KIND_CLIENT', config)
         # 상태 확인 요청은 trace 단위로 버린다(자식 span만 남지 않게).
         self.assertIn('otelcol.processor.tail_sampling "drop_health"', config)
         self.assertIn('values = ["/healthz", "/readyz", "/actuator/prometheus"]', config)

@@ -887,6 +887,81 @@ groups:
           description: "sudo docker ps, sudo docker logs --tail 100 <컨테이너>로 DB 상태를 확인하세요."
         isPaused: false
   - orgId: 1
+    name: "ject-trace"
+    folder: "JECT"
+    interval: "1m"
+    rules:
+      - uid: "ject-trace-loss"
+        title: "추적 유실"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "(sum by(host) (increase(otelcol_receiver_refused_spans_total[10m])) or on(host) 0 * sum by(host) (otelcol_receiver_accepted_spans_total)) + (sum by(host) (increase(otelcol_exporter_send_failed_spans_total[10m])) or on(host) 0 * sum by(host) (otelcol_receiver_accepted_spans_total)) + (sum by(host) (increase(otelcol_exporter_enqueue_failed_spans_total[10m])) or on(host) 0 * sum by(host) (otelcol_receiver_accepted_spans_total)) + (sum by(host) (increase(tempo_discarded_spans_total[10m])) or on(host) 0 * sum by(host) (otelcol_receiver_accepted_spans_total))"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} 추적 {{ $values.A.Value }}건이 저장되지 않음"
+          description: "수집기나 Tempo가 거절했습니다. journalctl -u ject-otel과 tempo_discarded_spans_total의 reason을 확인하세요."
+        isPaused: false
+      - uid: "ject-trace-silent"
+        title: "추적이 들어오지 않음"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "(label_replace(vector(1), \"host\", \"dev\", \"\", \"\")) unless on(host) (sum by(host) (increase(otelcol_receiver_accepted_spans_total[10m])) > 0)"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "15m"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} 앱 추적이 10분 넘게 들어오지 않음"
+          description: "상태 확인 요청도 추적을 만들므로 평소에는 0이 아닙니다. systemctl status ject-otel과 /etc/ject/dev-be-otel.env, 앱 컨테이너의 otel.javaagent 로그를 확인하세요."
+        isPaused: false
+  - orgId: 1
     name: "ject-edge"
     folder: "JECT"
     interval: "1m"

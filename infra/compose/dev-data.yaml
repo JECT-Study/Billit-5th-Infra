@@ -23,7 +23,7 @@ services:
       APP_ROLE: ject_dev_app
       TZ: Asia/Seoul
     # log_error_verbosity=terse: 제약 위반 오류의 DETAIL(사용자 입력값)을 로그에서 뺀다.
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "timezone=Asia/Seoul", "-c", "log_error_verbosity=terse", "-c", "shared_preload_libraries=pg_cron", "-c", "cron.timezone=Asia/Seoul"]
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "timezone=Asia/Seoul", "-c", "log_error_verbosity=terse", "-c", "log_min_duration_statement=500", "-c", "log_lock_waits=on", "-c", "log_parameter_max_length=0", "-c", "shared_preload_libraries=pg_cron", "-c", "cron.timezone=Asia/Seoul"]
     secrets: [pg_admin_password, pg_app_password]
     volumes:
       - /srv/ject/dev-data/postgres:/var/lib/postgresql/data
