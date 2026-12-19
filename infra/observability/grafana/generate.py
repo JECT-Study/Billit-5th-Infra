@@ -20,6 +20,9 @@ NODE_HOSTS = ["prod-app", "prod-data", "dev"]
 APP_HOSTS = ["prod-app", "dev"]
 
 
+TASK_FAILED = 'tasks_scheduled_execution_seconds_count{outcome!="SUCCESS"}'
+
+
 def expected(hosts):
     return " or ".join(f'label_replace(vector(1), "host", "{h}", "", "")' for h in hosts)
 
@@ -179,6 +182,13 @@ RULES = {
              "초기값: 최근 5분 폐기 증가가 2분 지속될 때 확인합니다. Loki 수신 제한·인증·전송 오류를 확인하고 원본 로그를 알림에 복사하지 않습니다. "
              "정상 마스킹/drop 처리와 전송 실패 카운터를 구분합니다."),
     ],
+    "ject-memory": [
+        rule("ject-oom-kill", "메모리 부족으로 프로그램 강제 종료",
+             'increase(node_vmstat_oom_kill{job="node"}[15m])', "gt", 0, "0s", "warning",
+             f"{HOST} 메모리 부족으로 프로그램 강제 종료",
+             "sudo journalctl -k --since -1h | grep -i oom 으로 어떤 프로그램인지 확인하세요. "
+             "컨테이너 메모리 상한을 넘긴 경우와 서버 전체 메모리가 모자란 경우가 있습니다."),
+    ],
     "ject-app": [
         rule("ject-app-down", "앱 지표 끊김",
              f'({expected(APP_HOSTS)}) unless on(host) (last_over_time(up{{job="app"}}[2m]) == 1)',
@@ -204,6 +214,18 @@ RULES = {
              'sum by(host, service) (count_over_time({env="prod", level="error"}[5m]))', "gt", 10, "0s", "warning",
              f"{HOST} {{{{ $labels.service }}}} 오류 로그 5분간 {VAL}건",
              "Grafana 「JECT 로그」에서 level=error로 원인을 확인하세요.", ds=LOKI, rng=300),
+        rule("ject-be-error-event", "서버 오류 기록",
+             'sum by(env, event) (count_over_time({service="be", env=~"dev|prod", level="error"} | json message="message" '
+             '| regexp "event=(?P<event>[a-z_]+)" [10m]))', "gt", 0, "0s", "warning",
+             "{{ $labels.env }} 서버 오류 {{ $labels.event }} 10분간 {{ $values.A.Value }}건",
+             "Grafana 「JECT 서버 이상」의 오류·경고 원본 로그에서 원인을 확인하세요.", ds=LOKI, rng=600),
+        # 실패 시계열은 첫 실패 때 1로 새로 생겨 increase()가 놓치므로, 30분 전에 없던 시계열도 센다.
+        rule("ject-scheduled-task-failed", "예약 작업 실패",
+             f'sum by(host, code_function) (({TASK_FAILED} - {TASK_FAILED} offset 30m) or ({TASK_FAILED} unless {TASK_FAILED} offset 30m))',
+             "gt", 0, "0s", "warning",
+             f"{HOST} 예약 작업 {{{{ $labels.code_function }}}} 30분간 {VAL}회 실패",
+             "collect=기준 환율 수집, check=푸시 전달 결과 확인, retry=애플 연결 해제 재시도, delete*=보관 기간이 지난 기록 삭제입니다. "
+             "Grafana 「JECT 서버 이상」에서 같은 시각의 오류 로그를 확인하세요.", rng=3600),
     ],
 }
 
@@ -797,9 +819,83 @@ def issues():
     return b
 
 
+def health():
+    """서버가 조용히 실패하는 곳. 요청 오류만 봐서는 드러나지 않는 이유·예약 작업·외부 호출을 모은다."""
+    b = Board("ject-health", "JECT 서버 이상", ["ject"], time_from="now-24h", links=board_links())
+    b.var("host", 'label_values(up{job="app"}, host)', label="앱 서버")
+    be = '{service="be", host=~"$host"}'
+    warn = '{service="be", host=~"$host", level=~"warn|error"}'
+    big = dict(STAT, textMode="value", colorMode="value")
+    red = {"thresholds": thresholds((None, GREEN), (1, RED)), "noValue": "0"}
+    orange = {"thresholds": thresholds((None, GREEN), (1, ORANGE)), "noValue": "0"}
+    logcount = lambda level: [q(f'sum(count_over_time({{service="be", host=~"$host", level="{level}"}} [$__range])) or vector(0)',
+                                instant=True, range=False, queryType="instant")]
+    now = lambda expr: [q(expr, instant=True, range=False)]
+    b.stat("오류 로그", logcount("error"), ds=LOKI, unit="short", field=red, options=big)
+    b.stat("경고 로그", logcount("warn"), ds=LOKI, unit="short", field=orange, options=big)
+    b.stat("예약 작업 실패", now('sum(increase(tasks_scheduled_execution_seconds_count{host=~"$host", outcome!="SUCCESS"}[$__range])) or vector(0)'),
+           unit="short", decimals=0, field=red, options=big,
+           desc="작업이 오류로 끝난 횟수입니다. 작업 안에서 처리한 실패는 아래 이벤트 표에 나옵니다.")
+    b.stat("메모리 부족 강제 종료(모든 서버)", now('sum(increase(node_vmstat_oom_kill{job="node"}[$__range]))'),
+           unit="short", decimals=0, field=red, options=big)
+
+    def counts(title, expr, columns, w, h=9, desc=None, ds=LOKI):
+        extra = {"queryType": "instant"} if ds == LOKI else {"format": "table"}
+        b.panel("table", title, [q(expr, instant=True, range=False, **extra)], w=w, h=h, ds=ds, desc=desc, decimals=0,
+                options={"showHeader": True, "cellHeight": "sm", "sortBy": [{"displayName": "횟수", "desc": True}]},
+                transformations=[
+                    {"id": "labelsToFields", "options": {"mode": "columns"}},
+                    {"id": "merge", "options": {}},
+                    {"id": "organize", "options": {
+                        "indexByName": {k: i for i, k in enumerate(columns)},
+                        "renameByName": {**columns, "Value #A": "횟수", "Value": "횟수"}, "excludeByName": {"Time": True}}}])
+
+    b.row("무엇이 실패했나")
+    counts("경고·오류 이벤트",
+           f'sum by(level, event) (count_over_time({warn} | json message="message" | regexp "event=(?P<event>[a-z_]+)" [$__range]))',
+           {"event": "이벤트", "level": "수준"}, 12, desc="이벤트 칸이 빈 줄은 프레임워크가 남긴 로그입니다.")
+    b.ts("시간별 이벤트",
+         [q(f'sum by(event) (count_over_time({warn} | json message="message" | regexp "event=(?P<event>[a-z_]+)" [$__auto]))', "{{event}}")],
+         w=12, h=9, ds=LOKI, unit="short", field=BARS_FIELD, options=TS_LIST)
+
+    b.row("요청을 왜 거절했나")
+    req = f'{be} |= "error_code" | json status="status", code="error_code", fields="error_fields", auth="auth_failure" | code!=""'
+    counts("오류 코드·이유", f'sum by(status, code, fields, auth) (count_over_time({req} [$__range]))',
+           {"status": "상태", "code": "오류 코드", "fields": "틀린 필드", "auth": "인증 실패 이유"}, 14)
+    counts("로그인·토큰 갱신 거절",
+           f'sum by(event, provider, reason) (count_over_time({be} |~ "event=(social_id_token|refresh_token)_rejected" | json message="message" '
+           '| regexp "event=(?P<event>[a-z_]+)" | regexp "provider=(?P<provider>[A-Z]+)" | regexp "reason=(?P<reason>.+?)( sessionId=.*)?$" [$__range]))',
+           {"event": "이벤트", "provider": "제공자", "reason": "이유"}, 10)
+
+    b.row("외부 서비스 호출 (Gemini·Expo·카카오·애플·환율)")
+    hc = 'http_client_requests_seconds'
+    sel = '{host=~"$host"}'
+    b.ts("호출 횟수", [q(f'sum by(client_name, status) (increase({hc}_count{sel}[$__rate_interval]))', "{{client_name}} {{status}}")],
+         w=8, unit="short", field=BARS_FIELD, options=TS_LIST, desc="CLIENT_ERROR와 IO_ERROR는 응답을 받지 못한 호출입니다.")
+    b.ts("평균 응답 시간", [q(f'sum by(client_name) (rate({hc}_sum{sel}[$__rate_interval])) / sum by(client_name) (rate({hc}_count{sel}[$__rate_interval]))', "{{client_name}}")],
+         w=8, unit="s", options=TS_LIST)
+    b.ts("가장 느린 호출", [q(f'max by(client_name) ({hc}_max{sel})', "{{client_name}}")], w=8, unit="s", options=TS_LIST)
+
+    b.row("예약 작업·대기열")
+    ts = 'tasks_scheduled_execution_seconds'
+    counts("예약 작업 실행 결과", f'sum by(code_function, outcome, error) (increase({ts}_count{sel}[$__range])) > 0.5',
+           {"code_function": "작업", "outcome": "결과", "error": "오류"}, 8, 8, ds=PROM,
+           desc="collect=기준 환율 수집, check=푸시 전달 결과 확인, retry=애플 연결 해제 재시도, delete*=보관 기간이 지난 기록 삭제")
+    b.ts("작업별 걸린 시간(최대)", [q(f'max by(code_function) ({ts}_max{sel})', "{{code_function}}")], w=8, unit="s", options=TS_LIST)
+    b.ts("기다리는 푸시·이벤트 작업", [q('executor_queued_tasks{host=~"$host", name!="taskScheduler"}', "{{name}}")], w=8, unit="short",
+         options=TS_LIST, desc="계속 쌓이면 푸시가 늦어지거나 빠집니다.")
+
+    b.row("원본 로그")
+    b.panel("logs", "오류·경고 로그", [q(f'{warn} | json message="message", rid="requestId" | line_format `{{{{.level}}}} {{{{.message}}}} 요청 {{{{.rid}}}}`')],
+            w=24, h=12, ds=LOKI,
+            options={"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
+                     "prettifyLogMessage": False, "dedupStrategy": "none"})
+    return b
+
+
 def write_dashboards():
     out = []
-    for b in (overview(), app(), logs(), issues()):
+    for b in (overview(), app(), logs(), issues(), health()):
         path = os.path.join(HERE, "dashboards", f"{b.uid}.json")
         with open(path, "w") as f:
             json.dump(b.json(), f, ensure_ascii=False, indent=1)

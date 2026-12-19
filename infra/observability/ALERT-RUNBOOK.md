@@ -103,6 +103,18 @@ release 시험 환경([README](../README.md#release-환경))은 평소 꺼 두�
 - `python3 grafana/team-grafana-alerts.py`의 출력을 관리자 Grafana의 `/etc/ject/grafana/provisioning/alerting/team-grafana-rules.yaml`로 설치하고 경보 프로비저닝을 다시 읽힌다. 팀 열람용 Grafana에는 설치하지 않는다.
 - 되돌릴 때는 해당 경보 파일을 `{"apiVersion":1,"deleteRules":[{"orgId":1,"uid":"ject-team-grafana-probe-fail"}]}`로 바꿔 다시 읽히고 경보가 사라진 뒤 파일을 제거한다. 이어서 추가한 Alloy 파일만 제거하고 다시 읽힌다.
 
+## 서버 이상 화면과 경보
+
+Grafana 「JECT 서버 이상」(`/d/ject-health`, 관리자·BE)은 요청 오류만 봐서는 드러나지 않는 실패를 모은다. 경고·오류 이벤트, 요청을 거절한 이유, 외부 서비스 호출, 예약 작업, 대기열 순서로 읽는다.
+
+| 경보 UID | 울리는 조건 | 먼저 볼 것 |
+| --- | --- | --- |
+| `ject-be-error-event` | 개발·운영 BE의 error 로그가 이벤트별로 10분에 1건 이상 | 같은 화면의 원본 로그 |
+| `ject-scheduled-task-failed` | 예약 작업이 오류로 끝남 | 같은 시각의 오류 로그 |
+| `ject-oom-kill` | 서버가 메모리 부족으로 프로그램을 강제 종료 | `sudo journalctl -k --since -1h` |
+
+warn 로그(환율 조회 실패, 영수증 인식 실패 등)는 화면에만 나오고 경보를 보내지 않는다. `release` 환경의 오류도 보내지 않는다.
+
 ## 시연·유저테스트 감시
 
 사람들이 앱을 써 보는 동안만 개발 VM에서 켠다. 정한 시각이 되면 요약을 보내고 스스로 꺼진다.

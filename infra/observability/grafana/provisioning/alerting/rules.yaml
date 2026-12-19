@@ -592,6 +592,46 @@ groups:
           description: "초기값: 최근 5분 폐기 증가가 2분 지속될 때 확인합니다. Loki 수신 제한·인증·전송 오류를 확인하고 원본 로그를 알림에 복사하지 않습니다. 정상 마스킹/drop 처리와 전송 실패 카운터를 구분합니다."
         isPaused: false
   - orgId: 1
+    name: "ject-memory"
+    folder: "JECT"
+    interval: "1m"
+    rules:
+      - uid: "ject-oom-kill"
+        title: "메모리 부족으로 프로그램 강제 종료"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "increase(node_vmstat_oom_kill{job=\"node\"}[15m])"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} 메모리 부족으로 프로그램 강제 종료"
+          description: "sudo journalctl -k --since -1h | grep -i oom 으로 어떤 프로그램인지 확인하세요. 컨테이너 메모리 상한을 넘긴 경우와 서버 전체 메모리가 모자란 경우가 있습니다."
+        isPaused: false
+  - orgId: 1
     name: "ject-app"
     folder: "JECT"
     interval: "1m"
@@ -770,4 +810,74 @@ groups:
         annotations:
           summary: "{{ $labels.host }} {{ $labels.service }} 오류 로그 5분간 {{ $values.A.Value }}건"
           description: "Grafana 「JECT 로그」에서 level=error로 원인을 확인하세요."
+        isPaused: false
+      - uid: "ject-be-error-event"
+        title: "서버 오류 기록"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "loki"
+            model:
+              refId: "A"
+              expr: "sum by(env, event) (count_over_time({service=\"be\", env=~\"dev|prod\", level=\"error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [10m]))"
+              queryType: "instant"
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.env }} 서버 오류 {{ $labels.event }} 10분간 {{ $values.A.Value }}건"
+          description: "Grafana 「JECT 서버 이상」의 오류·경고 원본 로그에서 원인을 확인하세요."
+        isPaused: false
+      - uid: "ject-scheduled-task-failed"
+        title: "예약 작업 실패"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "sum by(host, code_function) ((tasks_scheduled_execution_seconds_count{outcome!=\"SUCCESS\"} - tasks_scheduled_execution_seconds_count{outcome!=\"SUCCESS\"} offset 30m) or (tasks_scheduled_execution_seconds_count{outcome!=\"SUCCESS\"} unless tasks_scheduled_execution_seconds_count{outcome!=\"SUCCESS\"} offset 30m))"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} 예약 작업 {{ $labels.code_function }} 30분간 {{ $values.A.Value }}회 실패"
+          description: "collect=기준 환율 수집, check=푸시 전달 결과 확인, retry=애플 연결 해제 재시도, delete*=보관 기간이 지난 기록 삭제입니다. Grafana 「JECT 서버 이상」에서 같은 시각의 오류 로그를 확인하세요."
         isPaused: false
