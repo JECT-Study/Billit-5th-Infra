@@ -66,8 +66,8 @@ otelcol.processor.transform "sanitize" {
   trace_statements {
     context = "resource"
     statements = [
-      `keep_keys(attributes, ["service.name"])`,
-      `set(attributes["deployment.environment.name"], "dev")`,
+      `keep_keys(attributes, ["service.name", "deployment.environment.name"])`,
+      `set(attributes["deployment.environment.name"], "dev") where attributes["deployment.environment.name"] != "prod"`,
       `set(schema_url, "")`,
     ]
   }

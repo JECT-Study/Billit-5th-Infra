@@ -77,6 +77,9 @@ services:
       ingress:
       app:
         aliases: [ject-otel]
+      # obs-gateway가 운영 앱의 추적을 이 이름으로 넘긴다.
+      obs:
+        aliases: [ject-otel]
     depends_on: [tempo, collector]
     logging: *logging
 networks:
@@ -86,4 +89,7 @@ networks:
     internal: true
   app:
     name: ject-dev-net
+    external: true
+  obs:
+    name: ject-obs-net
     external: true

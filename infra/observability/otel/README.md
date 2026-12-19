@@ -113,6 +113,19 @@ Grafana Explore에서는 `{resource.service.name="billit-be"}`로 본다.
 - 추적 → 로그: Tempo 데이터 소스의 `tracesToLogsV2`(`tempo-datasource.yaml`). span에서 같은 `trace_id`가 찍힌 개발 BE 로그를 연다.
 추적 보관은 72시간이라 그보다 오래된 로그의 링크는 열리지 않는다.
 
+## 운영 BE 연결
+
+운영 앱 VM의 BE는 `obs-gateway`의 `http://<개발 VM 사설 IP>:3100/v1/traces`(로그와 같은 포트, Basic 인증)로 보낸다. 새 방화벽 규칙은 없다.
+
+1. agent 파일을 운영 앱 VM의 `/opt/ject/otel/agent/opentelemetry-javaagent.jar`에 둔다(체크섬 확인).
+2. `dev-be-otel.env.example`에서 아래 값을 바꿔 `/srv/ject/secrets/prod-be-otel.env`(root, 0600)로 둔다.
+   - `OTEL_EXPORTER_OTLP_ENDPOINT=http://<개발 VM 사설 IP>:3100`
+   - `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20<ject-agent:쓰기 비밀번호의 base64>`
+   - `OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=prod`
+3. 다음 BE 배포부터 붙는다. 끄기: 파일을 지우고 다시 배포한다.
+
+Grafana에서는 `{resource.deployment.environment.name="prod"}`로 본다.
+
 ## 검증과 롤백
 
 ```sh

@@ -69,7 +69,7 @@ class ComposeTests(unittest.TestCase):
         for name in ('tempo', 'collector'):
             self.assertEqual(set(self.config['services'][name]['networks']), {'traces'})
             self.assertNotIn('ports', self.config['services'][name])
-        self.assertEqual(set(self.config['services']['proxy']['networks']), {'traces', 'ingress', 'app'})
+        self.assertEqual(set(self.config['services']['proxy']['networks']), {'traces', 'ingress', 'app', 'obs'})
         self.assertEqual(self.config['services']['proxy']['networks']['app']['aliases'], ['ject-otel'])
         self.assertTrue(self.config['networks']['app']['external'])
         for svc in self.config['services'].values():

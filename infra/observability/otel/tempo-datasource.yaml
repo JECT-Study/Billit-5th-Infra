@@ -15,4 +15,4 @@ datasources:
         spanStartTimeShift: '-5m'
         spanEndTimeShift: '5m'
         customQuery: true
-        query: '{host="dev", service="be"} |= "$${__trace.traceId}"'
+        query: '{service="be"} |= "$${__trace.traceId}"'
