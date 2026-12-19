@@ -183,6 +183,11 @@ loki.process "mask" {
     expression          = "client=127\\.0\\.0\\.1 LOG:  (connection received:|connection authenticated: user=\"ject_admin\"|connection authorized: .*application_name=(?:pg_isready|ject-metrics)|disconnection: .*user=ject_admin database=postgres )"
     drop_counter_reason = "pg_healthcheck"
   }
+  // Tempo 단일 실행 모드가 할 일이 없을 때마다 남기는 경고(하루 약 4천 줄).
+  stage.drop {
+    expression          = "code = NotFound desc = no jobs found"
+    drop_counter_reason = "tempo_idle"
+  }
   stage.replace {
     expression = "(?i)\\bbearer\\s+([A-Za-z0-9._~+/=-]+)"
     replace    = "[REDACTED]"
