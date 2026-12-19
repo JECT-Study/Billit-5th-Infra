@@ -93,9 +93,19 @@ discovery.relabel "compose" {
   }
 }
 
+// 읽은 위치는 대상의 라벨 전체로 기억된다. 재부팅·재생성 때 바뀌는 IP·포트·네트워크 라벨이 남아 있으면
+// 위치를 잃고 옛 로그를 처음부터 다시 보내 Loki가 거절한다("로그 전송 폐기" 오경보).
+discovery.relabel "stable" {
+  targets = discovery.docker.compose.targets
+  rule {
+    regex  = "__address__|__meta_docker_network_.*|__meta_docker_port_.*"
+    action = "labeldrop"
+  }
+}
+
 loki.source.docker "compose" {
   host             = "unix:///var/run/docker.sock"
-  targets          = discovery.docker.compose.targets
+  targets          = discovery.relabel.stable.output
   relabel_rules    = discovery.relabel.compose.rules
   labels           = {"job" = "docker"}
   refresh_interval = "30s"
