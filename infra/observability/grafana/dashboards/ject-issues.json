@@ -12,7 +12,7 @@
  "graphTooltip": 1,
  "liveNow": false,
  "time": {
-  "from": "now-3h",
+  "from": "now-24h",
   "to": "now"
  },
  "timepicker": {
@@ -47,38 +47,12 @@
   }
  ],
  "templating": {
-  "list": [
-   {
-    "name": "env",
-    "label": "환경",
-    "type": "query",
-    "datasource": {
-     "type": "loki",
-     "uid": "loki"
-    },
-    "query": "label_values({service=\"be\"}, env)",
-    "definition": "label_values({service=\"be\"}, env)",
-    "refresh": 2,
-    "includeAll": true,
-    "multi": true,
-    "sort": 1,
-    "allValue": ".+",
-    "current": {
-     "selected": true,
-     "text": [
-      "All"
-     ],
-     "value": [
-      "$__all"
-     ]
-    }
-   }
-  ]
+  "list": []
  },
  "panels": [
   {
    "type": "stat",
-   "title": "앱 요청",
+   "title": "사용자가 한 일",
    "id": 1,
    "gridPos": {
     "x": 0,
@@ -97,7 +71,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum(count_over_time({service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" [$__range])) or vector(0)",
+     "expr": "sum(count_over_time({service=\"activity\", batch=~\".+\"} [$__range])) or vector(0)",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -127,18 +101,19 @@
      "fields": "",
      "values": false
     },
-    "colorMode": "background",
+    "colorMode": "value",
     "graphMode": "none",
     "textMode": "value",
     "justifyMode": "center",
     "orientation": "auto",
     "wideLayout": true,
     "showPercentChange": false
-   }
+   },
+   "description": "만들기·수정·삭제·로그인 횟수"
   },
   {
    "type": "stat",
-   "title": "서버 오류(5xx)",
+   "title": "설명이 필요했던 일",
    "id": 2,
    "gridPos": {
     "x": 6,
@@ -157,7 +132,72 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum(count_over_time({service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"5..\" [$__range])) or vector(0)",
+     "expr": "sum(count_over_time({service=\"ai-analysis\", batch=~\".+\"} |= \"\\\"yellow\\\"\" [$__range])) or vector(0)",
+     "instant": true,
+     "range": false,
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       }
+      ]
+     },
+     "noValue": "0",
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "description": "정원 초과, 수정 중인 지출처럼 앱이 일부러 막은 일도 포함합니다."
+  },
+  {
+   "type": "stat",
+   "title": "서버 오류",
+   "id": 3,
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum(count_over_time({service=\"nginx\", env=\"dev\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"500|503\" [$__range])) or vector(0)",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -191,7 +231,7 @@
      "fields": "",
      "values": false
     },
-    "colorMode": "background",
+    "colorMode": "value",
     "graphMode": "none",
     "textMode": "value",
     "justifyMode": "center",
@@ -199,76 +239,11 @@
     "wideLayout": true,
     "showPercentChange": false
    },
-   "description": "502는 배포·재시작 중에도 1~2분 생깁니다."
+   "description": "배포·재시작 중 1~2분 끊김(502)은 뺐습니다. 아래 문제 목록에는 나옵니다."
   },
   {
    "type": "stat",
-   "title": "막힌 요청(4xx)",
-   "id": 3,
-   "gridPos": {
-    "x": 12,
-    "y": 0,
-    "w": 6,
-    "h": 4
-   },
-   "datasource": {
-    "type": "loki",
-    "uid": "loki"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "loki",
-      "uid": "loki"
-     },
-     "expr": "sum(count_over_time({service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"4..\" | status!=\"401\" [$__range])) or vector(0)",
-     "instant": true,
-     "range": false,
-     "queryType": "instant"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 1
-       }
-      ]
-     },
-     "noValue": "0",
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "background",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center",
-    "orientation": "auto",
-    "wideLayout": true,
-    "showPercentChange": false
-   },
-   "description": "정원 초과, 수정 중인 지출, 동의 안 함처럼 의도한 거절도 포함합니다. 로그인 갱신 과정의 401은 뺐습니다."
-  },
-  {
-   "type": "stat",
-   "title": "3초 넘은 요청",
+   "title": "3초 넘게 기다린 횟수",
    "id": 4,
    "gridPos": {
     "x": 18,
@@ -287,7 +262,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum(count_over_time({service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | took > 3 [$__range])) or vector(0)",
+     "expr": "sum(count_over_time({service=\"nginx\", env=\"dev\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | took > 3 [$__range])) or vector(0)",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -321,7 +296,7 @@
      "fields": "",
      "values": false
     },
-    "colorMode": "background",
+    "colorMode": "value",
     "graphMode": "none",
     "textMode": "value",
     "justifyMode": "center",
@@ -332,163 +307,25 @@
    "description": "영수증 인식은 원래 2~7초 걸립니다."
   },
   {
-   "type": "timeseries",
-   "title": "실패한 앱 요청",
-   "id": 5,
-   "gridPos": {
-    "x": 0,
-    "y": 4,
-    "w": 12,
-    "h": 8
-   },
-   "datasource": {
-    "type": "loki",
-    "uid": "loki"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "loki",
-      "uid": "loki"
-     },
-     "expr": "sum by(status) (count_over_time({service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"[45]..\" | status!=\"401\" [$__auto]))",
-     "legendFormat": "{{status}}"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "drawStyle": "bars",
-      "lineWidth": 1,
-      "fillOpacity": 70,
-      "showPoints": "never",
-      "stacking": {
-       "mode": "normal",
-       "group": "A"
-      },
-      "axisSoftMin": 0
-     },
-     "unit": "short"
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "5.."
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "red"
-        }
-       }
-      ]
-     }
-    ]
-   },
-   "options": {
-    "legend": {
-     "displayMode": "table",
-     "placement": "right",
-     "showLegend": true,
-     "calcs": [
-      "sum"
-     ]
-    },
-    "tooltip": {
-     "mode": "multi",
-     "sort": "desc"
-    }
-   }
-  },
-  {
-   "type": "bargauge",
-   "title": "어떤 기능에서 실패했나",
-   "id": 6,
-   "gridPos": {
-    "x": 12,
-    "y": 4,
-    "w": 12,
-    "h": 8
-   },
-   "datasource": {
-    "type": "loki",
-    "uid": "loki"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "loki",
-      "uid": "loki"
-     },
-     "expr": "topk(12, sum by(route) (count_over_time({service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"[45]..\" | status!=\"401\" | label_format route=`{{.status}} {{.method}} {{regexReplaceAll \"/[0-9]+\" .path \"/N\"}}` [$__range])))",
-     "legendFormat": "{{route}}",
-     "instant": true,
-     "range": false,
-     "queryType": "instant"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 1
-       }
-      ]
-     },
-     "noValue": "0",
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "orientation": "horizontal",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "color",
-    "namePlacement": "top",
-    "sizing": "auto"
-   },
-   "description": "상태 코드, 메서드, 경로 순서입니다. N은 여행·지출 등의 번호입니다."
-  },
-  {
    "type": "row",
-   "title": "문제별 설명 (AI 분석, 최근 30일)",
-   "id": 7,
+   "title": "문제",
+   "id": 5,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 12,
+    "y": 4,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "type": "logs",
-   "title": "무슨 일이 왜 났고 어떻게 고치나",
-   "id": 8,
+   "type": "table",
+   "title": "어떤 문제가 왜 생겼나",
+   "id": 6,
    "gridPos": {
     "x": 0,
-    "y": 13,
+    "y": 5,
     "w": 24,
     "h": 16
    },
@@ -503,32 +340,173 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "{service=\"ai-analysis\"} | json | line_format `{{if eq .level \"red\"}}🔴{{else}}🟡{{end}} {{.title}} · {{.device}} · 여행 {{.trip}}{{\"\\n\"}}무슨 일: {{.what}}{{\"\\n\"}}원인: {{.why}}{{\"\\n\"}}안내: {{.say}}{{\"\\n\"}}할 일: {{.fix}}{{\"\\n\"}}`"
+     "expr": "{service=\"ai-analysis\", batch=~\".+\"}",
+     "maxLines": 1000
     }
    ],
    "fieldConfig": {
-    "defaults": {},
-    "overrides": []
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "align": "left"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "시각"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 105
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "구분"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 85
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "문제"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 150
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "시각"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "time:MM/DD HH:mm"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "구분"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "red": {
+            "text": "🔴 오류",
+            "color": "red",
+            "index": 0
+           },
+           "yellow": {
+            "text": "🟡 안내",
+            "color": "orange",
+            "index": 1
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
-    "showTime": true,
-    "wrapLogMessage": true,
-    "sortOrder": "Descending",
-    "enableLogDetails": true,
-    "prettifyLogMessage": false,
-    "dedupStrategy": "none"
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "시각",
+      "desc": true
+     }
+    ]
    },
    "timeFrom": "30d",
-   "description": "ject-demo-watch가 켜진 동안 생긴 문제를 AI가 로그로 분석한 글입니다. 추정이 섞일 수 있습니다. 90일 보관합니다."
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "keepTime": true,
+      "replace": true
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "Time": 0,
+       "level": 1,
+       "title": 2,
+       "what": 3,
+       "why": 4,
+       "say": 5,
+       "fix": 6
+      },
+      "renameByName": {
+       "Time": "시각",
+       "level": "구분",
+       "title": "문제",
+       "what": "무슨 일",
+       "why": "왜",
+       "say": "이렇게 안내해요",
+       "fix": "할 일"
+      },
+      "excludeByName": {
+       "member": true,
+       "device": true,
+       "trip": true,
+       "action": true,
+       "result": true,
+       "seconds": true,
+       "code": true,
+       "request": true,
+       "basis": true,
+       "detail": true,
+       "log": true,
+       "more": true,
+       "labels": true,
+       "id": true,
+       "tsNs": true,
+       "Line": true,
+       "labelTypes": true
+      }
+     }
+    }
+   ],
+   "description": "시연 감시가 켜진 동안 AI가 로그로 쓴 설명입니다. 추정이 섞일 수 있습니다. 최근 30일을 보여 줍니다."
   },
   {
    "type": "row",
-   "title": "누가 무엇을 했나 (최근 30일)",
-   "id": 9,
+   "title": "사용자가 한 일",
+   "id": 7,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 29,
+    "y": 21,
     "w": 24,
     "h": 1
    },
@@ -536,13 +514,13 @@
   },
   {
    "type": "table",
-   "title": "앱 활동 기록",
-   "id": 10,
+   "title": "누가 언제 무엇을 했나",
+   "id": 8,
    "gridPos": {
     "x": 0,
-    "y": 30,
+    "y": 22,
     "w": 24,
-    "h": 14
+    "h": 16
    },
    "datasource": {
     "type": "loki",
@@ -555,16 +533,93 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "{service=\"activity\"}"
+     "expr": "{service=\"activity\", batch=~\".+\"}",
+     "maxLines": 1000
     }
    ],
    "fieldConfig": {
     "defaults": {
      "custom": {
-      "filterable": true
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "align": "left"
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "시각"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 105
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "회원"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 70
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "기기"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 150
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "여행"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 70
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "걸린 시간"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 95
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "시각"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "time:MM/DD HH:mm"
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byName",
@@ -584,10 +639,12 @@
           "type": "value",
           "options": {
            "성공": {
+            "text": "성공",
             "color": "green",
             "index": 0
            },
            "서버 오류": {
+            "text": "서버 오류",
             "color": "red",
             "index": 1
            }
@@ -596,14 +653,31 @@
          {
           "type": "regex",
           "options": {
-           "pattern": ".*",
+           "pattern": "(.*)",
            "result": {
+            "text": "$1",
             "color": "orange",
             "index": 2
            }
           }
          }
         ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "걸린 시간"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "suffix:초"
+       },
+       {
+        "id": "decimals",
+        "value": 1
        }
       ]
      }
@@ -640,48 +714,62 @@
        "trip": 3,
        "action": 4,
        "result": 5,
-       "code": 6,
-       "seconds": 7,
-       "request": 8
+       "seconds": 6
       },
       "renameByName": {
        "Time": "시각",
-       "member": "회원 번호",
+       "member": "회원",
        "device": "기기",
-       "trip": "여행 번호",
+       "trip": "여행",
        "action": "한 일",
        "result": "결과",
-       "code": "오류 코드",
-       "seconds": "걸린 시간(초)",
-       "request": "요청 번호"
+       "seconds": "걸린 시간"
       },
-      "excludeByName": {}
+      "excludeByName": {
+       "code": true,
+       "request": true,
+       "level": true,
+       "title": true,
+       "what": true,
+       "why": true,
+       "say": true,
+       "fix": true,
+       "basis": true,
+       "detail": true,
+       "log": true,
+       "more": true,
+       "labels": true,
+       "id": true,
+       "tsNs": true,
+       "Line": true,
+       "labelTypes": true
+      }
      }
     }
    ],
-   "description": "만들기·수정·삭제·로그인만 적고 화면 조회는 뺍니다. 회원 번호와 오류 코드는 서버 로그에 그 값이 있을 때만 나옵니다. 90일 보관합니다."
+   "description": "만들기·수정·삭제·로그인만 적고 화면 조회는 뺍니다. 최근 30일을 보여 줍니다."
   },
   {
    "type": "row",
-   "title": "원본 로그 (7일)",
-   "id": 11,
+   "title": "자세한 분석과 원본 로그 (펼쳐 보기)",
+   "id": 9,
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 44,
+    "y": 38,
     "w": 24,
     "h": 1
    },
    "panels": [
     {
      "type": "logs",
-     "title": "실패한 요청 목록",
-     "id": 12,
+     "title": "문제별 자세한 분석",
+     "id": 10,
      "gridPos": {
       "x": 0,
-      "y": 45,
+      "y": 39,
       "w": 24,
-      "h": 11
+      "h": 14
      },
      "datasource": {
       "type": "loki",
@@ -694,7 +782,102 @@
         "type": "loki",
         "uid": "loki"
        },
-       "expr": "{service=\"nginx\", env=~\"$env\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"[45]..\" | status!=\"401\" | line_format `{{.status}} {{.method}} {{.path}} ({{.took}}초) 요청 {{.rid}}`"
+       "expr": "{service=\"ai-analysis\", batch=~\".+\"} | json | line_format `[{{.title}}] {{.detail}}{{\"\\n\"}}근거: {{.basis}}{{\"\\n\"}}{{.log}}`"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {},
+      "overrides": []
+     },
+     "options": {
+      "showTime": true,
+      "wrapLogMessage": true,
+      "sortOrder": "Descending",
+      "enableLogDetails": true,
+      "prettifyLogMessage": false,
+      "dedupStrategy": "none"
+     },
+     "timeFrom": "30d"
+    },
+    {
+     "type": "timeseries",
+     "title": "실패한 요청",
+     "id": 11,
+     "gridPos": {
+      "x": 0,
+      "y": 53,
+      "w": 24,
+      "h": 7
+     },
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "expr": "sum by(status) (count_over_time({service=\"nginx\", env=\"dev\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"[45]..\" | status!=\"401\" [$__auto]))",
+       "legendFormat": "{{status}}"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {
+       "custom": {
+        "drawStyle": "bars",
+        "lineWidth": 1,
+        "fillOpacity": 70,
+        "showPoints": "never",
+        "stacking": {
+         "mode": "normal",
+         "group": "A"
+        },
+        "axisSoftMin": 0
+       },
+       "unit": "short"
+      },
+      "overrides": []
+     },
+     "options": {
+      "legend": {
+       "displayMode": "table",
+       "placement": "right",
+       "showLegend": true,
+       "calcs": [
+        "sum"
+       ]
+      },
+      "tooltip": {
+       "mode": "multi",
+       "sort": "desc"
+      }
+     }
+    },
+    {
+     "type": "logs",
+     "title": "실패한 요청 목록",
+     "id": 12,
+     "gridPos": {
+      "x": 0,
+      "y": 60,
+      "w": 24,
+      "h": 10
+     },
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "expr": "{service=\"nginx\", env=\"dev\"} | json method=\"method\", path=\"path\", status=\"status\", ua=\"ua\", took=\"request_time\", rid=\"request_id\" | __error__=\"\" | path=~\"/api/.*\" | ua=~\"(Billit/|okhttp).*\" | status=~\"[45]..\" | status!=\"401\" | line_format `{{.status}} {{.method}} {{.path}} ({{.took}}초) 요청 {{.rid}}`"
       }
      ],
      "fieldConfig": {
@@ -716,9 +899,9 @@
      "id": 13,
      "gridPos": {
       "x": 0,
-      "y": 56,
+      "y": 70,
       "w": 24,
-      "h": 11
+      "h": 10
      },
      "datasource": {
       "type": "loki",
@@ -731,7 +914,7 @@
         "type": "loki",
         "uid": "loki"
        },
-       "expr": "{service=\"be\", env=~\"$env\", level=~\"WARN|ERROR|warn|error\"} | json message=\"message\", rid=\"requestId\" | line_format `{{.level}} {{.message}} 요청 {{.rid}}`"
+       "expr": "{service=\"be\", env=\"dev\", level=~\"WARN|ERROR|warn|error\"} | json message=\"message\", rid=\"requestId\" | line_format `{{.level}} {{.message}} 요청 {{.rid}}`"
       }
      ],
      "fieldConfig": {

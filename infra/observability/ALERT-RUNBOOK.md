@@ -115,7 +115,7 @@ sudo /opt/ject/bin/ject-demo-watch --replay 24 --save   # 감시를 안 켠 지�
 ```
 
 - 오류(🔴)와 설명이 필요한 상황(🟡)을 전용 Discord 웹후크(`/srv/ject/secrets/demo_watch_discord_webhook`)로 보낸다. 서버 경보 채널과 다르다.
-- 문제마다 Claude가 로그로 원인과 할 일을 쓴다(키 `/srv/ject/secrets/demo_watch_anthropic_key`). 추정이 섞일 수 있다. 실패하면 정해 둔 설명만 보낸다.
+- 문제마다 Claude가 로그로 원인과 할 일을 쓴다(키 `/srv/ject/secrets/demo_watch_anthropic_key`). 판단 기준은 켤 때 `/srv/ject/billit-docs`에 받는 팀 문서 저장소의 정책서·용어집·해당 API 스펙이다. 추정이 섞일 수 있다. 실패하면 정해 둔 설명만 보낸다.
 - Grafana 「JECT 앱 활동·문제」(`/d/ject-issues`)에서 AI 설명과 앱 활동 기록을 본다. 두 기록은 Loki에 90일, 원본 로그는 7일 남는다.
 - 개발 서버 전용이다. 운영에 쓰려면 개인정보 정책서의 로그 보관 기간과 국외 전송부터 정한다.
 - 앱이 서버에 요청하지 않고 죽거나 화면이 깨진 문제는 여기에 안 잡힌다. 앱의 Sentry에서 본다(오류 분석에 동의한 사용자만).

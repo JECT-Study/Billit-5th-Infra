@@ -735,60 +735,65 @@ def logs():
 
 
 def issues():
-    """앱 사용자가 겪은 실패만 모은다. 점검 요청과 앱이 아닌 접근은 뺀다."""
-    b = Board("ject-issues", "JECT 앱 활동·문제", ["ject"], time_from="now-3h", links=board_links())
-    b.var("env", 'label_values({service="be"}, env)', ds=LOKI, label="환경")
-    base = ('{service="nginx", env=~"$env"} | json method="method", path="path", status="status", ua="ua", '
+    """앱을 써 본 사람이 겪은 문제와 한 일. 위에서부터 요약, 문제, 활동 순서로 읽는다."""
+    b = Board("ject-issues", "JECT 앱 활동·문제", ["ject"], time_from="now-24h", links=board_links())
+    base = ('{service="nginx", env="dev"} | json method="method", path="path", status="status", ua="ua", '
             'took="request_time", rid="request_id" | __error__="" | path=~"/api/.*" | ua=~"(Billit/|okhttp).*"')
-    route = '| label_format route=`{{.status}} {{.method}} {{regexReplaceAll "/[0-9]+" .path "/N"}}`'
-    blocked = '| status=~"4.." | status!="401"'
-    be = '{service="be", env=~"$env", level=~"WARN|ERROR|warn|error"}'
-    line = '| line_format `{{.status}} {{.method}} {{.path}} ({{.took}}초) 요청 {{.rid}}`'
-    count = lambda sel: [q(f'sum(count_over_time({sel} [$__range])) or vector(0)', instant=True, range=False, queryType="instant")]
-    red = {"thresholds": thresholds((None, GREEN), (1, RED)), "noValue": "0"}
-    yellow = {"thresholds": thresholds((None, GREEN), (1, ORANGE)), "noValue": "0"}
-    plain = {"thresholds": thresholds((None, BLUE)), "noValue": "0"}
-    b.stat("앱 요청", count(base), ds=LOKI, field=plain, unit="short", options=dict(STAT, textMode="value"))
-    b.stat("서버 오류(5xx)", count(base + ' | status=~"5.."'), ds=LOKI, field=red, unit="short", options=dict(STAT, textMode="value"),
-           desc="502는 배포·재시작 중에도 1~2분 생깁니다.")
-    b.stat("막힌 요청(4xx)", count(f"{base} {blocked}"), ds=LOKI, field=yellow, unit="short", options=dict(STAT, textMode="value"),
-           desc="정원 초과, 수정 중인 지출, 동의 안 함처럼 의도한 거절도 포함합니다. 로그인 갱신 과정의 401은 뺐습니다.")
-    b.stat("3초 넘은 요청", count(base + ' | took > 3'), ds=LOKI, field=yellow, unit="short", options=dict(STAT, textMode="value"),
-           desc="영수증 인식은 원래 2~7초 걸립니다.")
-    b.ts("실패한 앱 요청", [q(f'sum by(status) (count_over_time({base} | status=~"[45].." | status!="401" [$__auto]))', "{{status}}")],
-         w=12, h=8, ds=LOKI, unit="short", field=BARS_FIELD, options=TS_SUM_RIGHT,
-         overrides=[{"matcher": {"id": "byRegexp", "options": "5.."}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": RED}}]}])
-    b.panel("bargauge", "어떤 기능에서 실패했나", [q(
-        f'topk(12, sum by(route) (count_over_time({base} | status=~"[45].." | status!="401" {route} [$__range])))',
-        "{{route}}", instant=True, range=False, queryType="instant")], w=12, h=8, ds=LOKI, unit="short", field=yellow,
-        options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}, "orientation": "horizontal",
-                 "displayMode": "basic", "showUnfilled": False, "valueMode": "color", "namePlacement": "top", "sizing": "auto"},
-        desc="상태 코드, 메서드, 경로 순서입니다. N은 여행·지출 등의 번호입니다.")
+    failed = '| status=~"[45].." | status!="401"'
+    count = lambda expr: [q(f'sum(count_over_time({expr} [$__range])) or vector(0)', instant=True, range=False, queryType="instant")]
+    big = dict(STAT, textMode="value", colorMode="value")
+    for title, expr, steps, desc in (
+        ("사용자가 한 일", '{service="activity", batch=~".+"}', [(None, BLUE)], "만들기·수정·삭제·로그인 횟수"),
+        ("설명이 필요했던 일", '{service="ai-analysis", batch=~".+"} |= "\\"yellow\\""', [(None, GREEN), (1, ORANGE)], "정원 초과, 수정 중인 지출처럼 앱이 일부러 막은 일도 포함합니다."),
+        ("서버 오류", base + ' | status=~"500|503"', [(None, GREEN), (1, RED)], "배포·재시작 중 1~2분 끊김(502)은 뺐습니다. 아래 문제 목록에는 나옵니다."),
+        ("3초 넘게 기다린 횟수", base + " | took > 3", [(None, GREEN), (1, ORANGE)], "영수증 인식은 원래 2~7초 걸립니다."),
+    ):
+        b.stat(title, count(expr), ds=LOKI, field={"thresholds": thresholds(*steps), "noValue": "0"}, unit="short", options=big, desc=desc)
+
+    def table(title, service, columns, widths, h, overrides=(), desc=None):
+        known = ["Time", "member", "device", "trip", "action", "result", "seconds", "code", "request",
+                 "level", "title", "what", "why", "say", "fix", "basis", "detail", "log", "more", "labels", "id", "tsNs", "Line", "labelTypes"]
+        props = [{"matcher": {"id": "byName", "options": name}, "properties": [{"id": "custom.width", "value": w}]} for name, w in widths.items()]
+        props.append({"matcher": {"id": "byName", "options": "시각"}, "properties": [{"id": "unit", "value": "time:MM/DD HH:mm"}]})
+        b.panel("table", title, [q(f'{{service="{service}", batch=~".+"}}', maxLines=1000)], w=24, h=h, ds=LOKI, time_from="30d", desc=desc,
+                options={"showHeader": True, "cellHeight": "sm", "sortBy": [{"displayName": "시각", "desc": True}]},
+                field={"custom": {"cellOptions": {"type": "auto", "wrapText": True}, "align": "left"}}, overrides=props + list(overrides),
+                transformations=[
+                    {"id": "extractFields", "options": {"source": "Line", "format": "json", "keepTime": True, "replace": True}},
+                    {"id": "organize", "options": {"indexByName": {k: i for i, k in enumerate(columns)}, "renameByName": columns,
+                                                   "excludeByName": {k: True for k in known if k not in columns}}}])
+
+    pill = lambda name, mappings: {"matcher": {"id": "byName", "options": name}, "properties": [
+        {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+        {"id": "mappings", "value": mappings}]}
+    value = lambda **kv: {"type": "value", "options": {k: {"text": t, "color": c, "index": i} for i, (k, (t, c)) in enumerate(kv.items())}}
+    b.row("문제")
+    table("어떤 문제가 왜 생겼나", "ai-analysis",
+          {"Time": "시각", "level": "구분", "title": "문제", "what": "무슨 일", "why": "왜", "say": "이렇게 안내해요", "fix": "할 일"},
+          {"시각": 105, "구분": 85, "문제": 150}, 16,
+          [{"matcher": {"id": "byName", "options": "구분"}, "properties": [
+              {"id": "mappings", "value": [value(red=("🔴 오류", RED), yellow=("🟡 안내", ORANGE))]}]}],
+          desc="시연 감시가 켜진 동안 AI가 로그로 쓴 설명입니다. 추정이 섞일 수 있습니다. 최근 30일을 보여 줍니다.")
+    b.row("사용자가 한 일")
+    table("누가 언제 무엇을 했나", "activity",
+          {"Time": "시각", "member": "회원", "device": "기기", "trip": "여행", "action": "한 일", "result": "결과", "seconds": "걸린 시간"},
+          {"시각": 105, "회원": 70, "기기": 150, "여행": 70, "걸린 시간": 95}, 16,
+          [pill("결과", [value(**{"성공": ("성공", GREEN), "서버 오류": ("서버 오류", RED)}),
+                         {"type": "regex", "options": {"pattern": "(.*)", "result": {"text": "$1", "color": ORANGE, "index": 2}}}]),
+           {"matcher": {"id": "byName", "options": "걸린 시간"}, "properties": [{"id": "unit", "value": "suffix:초"}, {"id": "decimals", "value": 1}]}],
+          desc="만들기·수정·삭제·로그인만 적고 화면 조회는 뺍니다. 최근 30일을 보여 줍니다.")
+    b.row("자세한 분석과 원본 로그 (펼쳐 보기)", collapsed=True)
     opts = {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
             "prettifyLogMessage": False, "dedupStrategy": "none"}
-    b.row("문제별 설명 (AI 분석, 최근 30일)")
-    b.panel("logs", "무슨 일이 왜 났고 어떻게 고치나", [q(
-        '{service="ai-analysis"} | json | line_format `{{if eq .level "red"}}🔴{{else}}🟡{{end}} {{.title}} · {{.device}} · 여행 {{.trip}}{{"\\n"}}'
-        '무슨 일: {{.what}}{{"\\n"}}원인: {{.why}}{{"\\n"}}안내: {{.say}}{{"\\n"}}할 일: {{.fix}}{{"\\n"}}`')],
-        w=24, h=16, ds=LOKI, options=opts, time_from="30d",
-        desc="ject-demo-watch가 켜진 동안 생긴 문제를 AI가 로그로 분석한 글입니다. 추정이 섞일 수 있습니다. 90일 보관합니다.")
-    b.row("누가 무엇을 했나 (최근 30일)")
-    columns = {"Time": "시각", "member": "회원 번호", "device": "기기", "trip": "여행 번호", "action": "한 일", "result": "결과", "code": "오류 코드", "seconds": "걸린 시간(초)", "request": "요청 번호"}
-    b.panel("table", "앱 활동 기록", [q('{service="activity"}')], w=24, h=14, ds=LOKI, time_from="30d",
-            options={"showHeader": True, "cellHeight": "sm", "sortBy": [{"displayName": "시각", "desc": True}]},
-            field={"custom": {"filterable": True}},
-            overrides=[{"matcher": {"id": "byName", "options": "결과"}, "properties": [
-                {"id": "custom.cellOptions", "value": {"type": "color-text"}},
-                {"id": "mappings", "value": [{"type": "value", "options": {"성공": {"color": GREEN, "index": 0}, "서버 오류": {"color": RED, "index": 1}}},
-                                             {"type": "regex", "options": {"pattern": ".*", "result": {"color": ORANGE, "index": 2}}}]}]}],
-            transformations=[
-                {"id": "extractFields", "options": {"source": "Line", "format": "json", "keepTime": True, "replace": True}},
-                {"id": "organize", "options": {"indexByName": {k: i for i, k in enumerate(columns)}, "renameByName": columns, "excludeByName": {}}}],
-            desc="만들기·수정·삭제·로그인만 적고 화면 조회는 뺍니다. 회원 번호와 오류 코드는 서버 로그에 그 값이 있을 때만 나옵니다. 90일 보관합니다.")
-    b.row("원본 로그 (7일)", collapsed=True)
-    b.panel("logs", "실패한 요청 목록", [q(f'{base} | status=~"[45].." | status!="401" {line}')], w=24, h=11, ds=LOKI, options=opts)
-    b.panel("logs", "서버 경고·오류 기록", [q(f'{be} | json message="message", rid="requestId" | line_format `{{{{.level}}}} {{{{.message}}}} 요청 {{{{.rid}}}}`')],
-            w=24, h=11, ds=LOKI, options=opts, desc="줄을 펼치면 원문과 오류 위치가 나옵니다.")
+    b.panel("logs", "문제별 자세한 분석", [q('{service="ai-analysis", batch=~".+"} | json | line_format `[{{.title}}] {{.detail}}{{"\\n"}}근거: {{.basis}}{{"\\n"}}{{.log}}`')],
+            w=24, h=14, ds=LOKI, options=opts, time_from="30d")
+    b.ts("실패한 요청", [q(f'sum by(status) (count_over_time({base} {failed} [$__auto]))', "{{status}}")],
+         w=24, h=7, ds=LOKI, unit="short", field=BARS_FIELD, options=TS_SUM_RIGHT)
+    b.panel("logs", "실패한 요청 목록", [q(f'{base} {failed} | line_format `{{{{.status}}}} {{{{.method}}}} {{{{.path}}}} ({{{{.took}}}}초) 요청 {{{{.rid}}}}`')],
+            w=24, h=10, ds=LOKI, options=opts)
+    b.panel("logs", "서버 경고·오류 기록", [q('{service="be", env="dev", level=~"WARN|ERROR|warn|error"} | json message="message", rid="requestId" '
+                                          '| line_format `{{.level}} {{.message}} 요청 {{.rid}}`')], w=24, h=10, ds=LOKI, options=opts,
+            desc="줄을 펼치면 원문과 오류 위치가 나옵니다.")
     return b
 
 
