@@ -34,7 +34,7 @@ install_access_log_ship() {
 # Grafana가 못 알리는 장애(Grafana·개발 VM 자체가 죽은 경우)를 Discord로 알리는 확인 타이머.
 # /etc/ject/obs-watch.env와 웹후크 파일이 있어야 돈다(observability/ALERT-RUNBOOK.md 「알림 경로와 사각지대」).
 install_obs_watch() {
-  install -m 0755 "$SRC/scripts/ject-obs-watch" /opt/ject/bin/
+  install -m 0755 "$SRC/scripts/ject-obs-watch" "$SRC/scripts/ject-demo-watch" /opt/ject/bin/
   install -m 0644 "$SRC/systemd/ject-obs-watch."{service,timer} /etc/systemd/system/
   systemctl daemon-reload
   systemctl enable --now ject-obs-watch.timer >/dev/null

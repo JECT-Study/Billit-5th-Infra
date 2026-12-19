@@ -365,7 +365,7 @@ class Board:
         self.pid += 1
 
     def panel(self, kind, title, targets, w=8, h=8, unit=None, ds=PROM, options=None, field=None, desc=None,
-              overrides=None, decimals=None, max_=None, min_=None, interval=None):
+              overrides=None, decimals=None, max_=None, min_=None, interval=None, time_from=None, transformations=None):
         defaults = json.loads(json.dumps(field or {}))
         if unit:
             defaults["unit"] = unit
@@ -390,6 +390,10 @@ class Board:
         }
         if interval:
             p["interval"] = interval
+        if time_from:
+            p["timeFrom"] = time_from
+        if transformations:
+            p["transformations"] = transformations
         if desc:
             p["description"] = desc
         self._add(p)
@@ -730,9 +734,67 @@ def logs():
     return b
 
 
+def issues():
+    """앱 사용자가 겪은 실패만 모은다. 점검 요청과 앱이 아닌 접근은 뺀다."""
+    b = Board("ject-issues", "JECT 앱 활동·문제", ["ject"], time_from="now-3h", links=board_links())
+    b.var("env", 'label_values({service="be"}, env)', ds=LOKI, label="환경")
+    base = ('{service="nginx", env=~"$env"} | json method="method", path="path", status="status", ua="ua", '
+            'took="request_time", rid="request_id" | __error__="" | path=~"/api/.*" | ua=~"(Billit/|okhttp).*"')
+    route = '| label_format route=`{{.status}} {{.method}} {{regexReplaceAll "/[0-9]+" .path "/N"}}`'
+    blocked = '| status=~"4.." | status!="401"'
+    be = '{service="be", env=~"$env", level=~"WARN|ERROR|warn|error"}'
+    line = '| line_format `{{.status}} {{.method}} {{.path}} ({{.took}}초) 요청 {{.rid}}`'
+    count = lambda sel: [q(f'sum(count_over_time({sel} [$__range])) or vector(0)', instant=True, range=False, queryType="instant")]
+    red = {"thresholds": thresholds((None, GREEN), (1, RED)), "noValue": "0"}
+    yellow = {"thresholds": thresholds((None, GREEN), (1, ORANGE)), "noValue": "0"}
+    plain = {"thresholds": thresholds((None, BLUE)), "noValue": "0"}
+    b.stat("앱 요청", count(base), ds=LOKI, field=plain, unit="short", options=dict(STAT, textMode="value"))
+    b.stat("서버 오류(5xx)", count(base + ' | status=~"5.."'), ds=LOKI, field=red, unit="short", options=dict(STAT, textMode="value"),
+           desc="502는 배포·재시작 중에도 1~2분 생깁니다.")
+    b.stat("막힌 요청(4xx)", count(f"{base} {blocked}"), ds=LOKI, field=yellow, unit="short", options=dict(STAT, textMode="value"),
+           desc="정원 초과, 수정 중인 지출, 동의 안 함처럼 의도한 거절도 포함합니다. 로그인 갱신 과정의 401은 뺐습니다.")
+    b.stat("3초 넘은 요청", count(base + ' | took > 3'), ds=LOKI, field=yellow, unit="short", options=dict(STAT, textMode="value"),
+           desc="영수증 인식은 원래 2~7초 걸립니다.")
+    b.ts("실패한 앱 요청", [q(f'sum by(status) (count_over_time({base} | status=~"[45].." | status!="401" [$__auto]))', "{{status}}")],
+         w=12, h=8, ds=LOKI, unit="short", field=BARS_FIELD, options=TS_SUM_RIGHT,
+         overrides=[{"matcher": {"id": "byRegexp", "options": "5.."}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": RED}}]}])
+    b.panel("bargauge", "어떤 기능에서 실패했나", [q(
+        f'topk(12, sum by(route) (count_over_time({base} | status=~"[45].." | status!="401" {route} [$__range])))',
+        "{{route}}", instant=True, range=False, queryType="instant")], w=12, h=8, ds=LOKI, unit="short", field=yellow,
+        options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}, "orientation": "horizontal",
+                 "displayMode": "basic", "showUnfilled": False, "valueMode": "color", "namePlacement": "top", "sizing": "auto"},
+        desc="상태 코드, 메서드, 경로 순서입니다. N은 여행·지출 등의 번호입니다.")
+    opts = {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
+            "prettifyLogMessage": False, "dedupStrategy": "none"}
+    b.row("문제별 설명 (AI 분석, 최근 30일)")
+    b.panel("logs", "무슨 일이 왜 났고 어떻게 고치나", [q(
+        '{service="ai-analysis"} | json | line_format `{{if eq .level "red"}}🔴{{else}}🟡{{end}} {{.title}} · {{.device}} · 여행 {{.trip}}{{"\\n"}}'
+        '무슨 일: {{.what}}{{"\\n"}}원인: {{.why}}{{"\\n"}}안내: {{.say}}{{"\\n"}}할 일: {{.fix}}{{"\\n"}}`')],
+        w=24, h=16, ds=LOKI, options=opts, time_from="30d",
+        desc="ject-demo-watch가 켜진 동안 생긴 문제를 AI가 로그로 분석한 글입니다. 추정이 섞일 수 있습니다. 90일 보관합니다.")
+    b.row("누가 무엇을 했나 (최근 30일)")
+    columns = {"Time": "시각", "member": "회원 번호", "device": "기기", "trip": "여행 번호", "action": "한 일", "result": "결과", "code": "오류 코드", "seconds": "걸린 시간(초)", "request": "요청 번호"}
+    b.panel("table", "앱 활동 기록", [q('{service="activity"}')], w=24, h=14, ds=LOKI, time_from="30d",
+            options={"showHeader": True, "cellHeight": "sm", "sortBy": [{"displayName": "시각", "desc": True}]},
+            field={"custom": {"filterable": True}},
+            overrides=[{"matcher": {"id": "byName", "options": "결과"}, "properties": [
+                {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                {"id": "mappings", "value": [{"type": "value", "options": {"성공": {"color": GREEN, "index": 0}, "서버 오류": {"color": RED, "index": 1}}},
+                                             {"type": "regex", "options": {"pattern": ".*", "result": {"color": ORANGE, "index": 2}}}]}]}],
+            transformations=[
+                {"id": "extractFields", "options": {"source": "Line", "format": "json", "keepTime": True, "replace": True}},
+                {"id": "organize", "options": {"indexByName": {k: i for i, k in enumerate(columns)}, "renameByName": columns, "excludeByName": {}}}],
+            desc="만들기·수정·삭제·로그인만 적고 화면 조회는 뺍니다. 회원 번호와 오류 코드는 서버 로그에 그 값이 있을 때만 나옵니다. 90일 보관합니다.")
+    b.row("원본 로그 (7일)", collapsed=True)
+    b.panel("logs", "실패한 요청 목록", [q(f'{base} | status=~"[45].." | status!="401" {line}')], w=24, h=11, ds=LOKI, options=opts)
+    b.panel("logs", "서버 경고·오류 기록", [q(f'{be} | json message="message", rid="requestId" | line_format `{{{{.level}}}} {{{{.message}}}} 요청 {{{{.rid}}}}`')],
+            w=24, h=11, ds=LOKI, options=opts, desc="줄을 펼치면 원문과 오류 위치가 나옵니다.")
+    return b
+
+
 def write_dashboards():
     out = []
-    for b in (overview(), app(), logs()):
+    for b in (overview(), app(), logs(), issues()):
         path = os.path.join(HERE, "dashboards", f"{b.uid}.json")
         with open(path, "w") as f:
             json.dump(b.json(), f, ensure_ascii=False, indent=1)

@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "grafana/dashboards"
-ORG_DASHBOARDS = {"team": ("overview", "app"), "be": ("overview", "app", "logs")}
+ORG_DASHBOARDS = {"team": ("overview", "app"), "be": ("overview", "app", "logs", "issues")}
 
 # 팀 인스턴스 자체의 경보 목록이 아니라, 원본 Grafana가 평가한 상태 수를 보여준다.
 # 표본이 오래됐으면 0(정상)으로 바꾸지 않는다. 규칙 제목·메시지·내부 라벨도 보내지 않는다.

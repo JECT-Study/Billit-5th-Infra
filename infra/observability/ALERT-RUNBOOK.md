@@ -102,3 +102,20 @@ release 시험 환경([README](../README.md#release-환경))은 평소 꺼 두�
 - 개발 VM에만 `alloy/team-grafana.alloy.example`을 `/etc/ject/alloy/team-grafana.alloy`로 설치하고 Alloy를 다시 읽힌다. 관리자 Prometheus에서 `probe_success{target="team-grafana"} == 1` 및 `probe_ssl_earliest_cert_expiry{target="team-grafana"} > time()`가 모두 나온 뒤 경보를 설치한다.
 - `python3 grafana/team-grafana-alerts.py`의 출력을 관리자 Grafana의 `/etc/ject/grafana/provisioning/alerting/team-grafana-rules.yaml`로 설치하고 경보 프로비저닝을 다시 읽힌다. 팀 열람용 Grafana에는 설치하지 않는다.
 - 되돌릴 때는 해당 경보 파일을 `{"apiVersion":1,"deleteRules":[{"orgId":1,"uid":"ject-team-grafana-probe-fail"}]}`로 바꿔 다시 읽히고 경보가 사라진 뒤 파일을 제거한다. 이어서 추가한 Alloy 파일만 제거하고 다시 읽힌다.
+
+## 시연·유저테스트 감시
+
+사람들이 앱을 써 보는 동안만 개발 VM에서 켠다. 정한 시각이 되면 요약을 보내고 스스로 꺼진다.
+
+```sh
+sudo systemd-run --unit=ject-demo-watch --property=Restart=on-failure --property=MemoryMax=200M --property=CPUQuota=20% \
+  /opt/ject/bin/ject-demo-watch --until 2026-12-19T19:00
+sudo systemctl stop ject-demo-watch                     # 먼저 끄기
+sudo /opt/ject/bin/ject-demo-watch --replay 24 --save   # 감시를 안 켠 지난 24시간을 Grafana에만 채우기
+```
+
+- 오류(🔴)와 설명이 필요한 상황(🟡)을 전용 Discord 웹후크(`/srv/ject/secrets/demo_watch_discord_webhook`)로 보낸다. 서버 경보 채널과 다르다.
+- 문제마다 Claude가 로그로 원인과 할 일을 쓴다(키 `/srv/ject/secrets/demo_watch_anthropic_key`). 추정이 섞일 수 있다. 실패하면 정해 둔 설명만 보낸다.
+- Grafana 「JECT 앱 활동·문제」(`/d/ject-issues`)에서 AI 설명과 앱 활동 기록을 본다. 두 기록은 Loki에 90일, 원본 로그는 7일 남는다.
+- 개발 서버 전용이다. 운영에 쓰려면 개인정보 정책서의 로그 보관 기간과 국외 전송부터 정한다.
+- 앱이 서버에 요청하지 않고 죽거나 화면이 깨진 문제는 여기에 안 잡힌다. 앱의 Sentry에서 본다(오류 분석에 동의한 사용자만).
