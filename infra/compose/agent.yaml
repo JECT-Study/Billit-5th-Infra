@@ -29,7 +29,7 @@ services:
     image: grafana/alloy:v1.20.1
     restart: unless-stopped
     network_mode: host
-    mem_limit: 256m
+    mem_limit: 384m
     cpus: 0.30
     command:
       - run
