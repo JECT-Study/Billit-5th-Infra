@@ -21,6 +21,7 @@ def test_healthcheck_lines_are_dropped():
         ("connection received: host=127.0.0.1 port=1", "[unknown]"),
         ('connection authenticated: user="ject_admin" method=trust (/x/pg_hba.conf:119)', "ject_admin"),
         ("connection authorized: user=ject_admin database=postgres application_name=pg_isready", "ject_admin"),
+        ("connection authorized: user=ject_admin database=postgres application_name=ject-metrics", "ject_admin"),
         ("disconnection: session time: 0:00:00.001 user=ject_admin database=postgres host=127.0.0.1 port=1", "ject_admin"),
     ):
         assert pattern.search(line(user, "postgres", "127.0.0.1", message)), message

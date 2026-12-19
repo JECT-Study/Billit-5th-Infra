@@ -1,0 +1,9 @@
+[Unit]
+Description=JECT 컨테이너·DB 지표 기록
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ject/bin/ject-host-metrics
+Nice=10
+TimeoutStartSec=90

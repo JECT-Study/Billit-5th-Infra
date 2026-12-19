@@ -1,0 +1,11 @@
+[Unit]
+Description=JECT 컨테이너·DB 지표 기록 (1분마다)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=ject-host-metrics.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""컨테이너·PostgreSQL 상태를 Node Exporter textfile 지표로 쓴다(ject-host-metrics.timer, 1분마다).
+
+출력: /var/lib/ject/textfile/ject_host.prom (원자적 교체). 숫자만 쓰고 쿼리 문장·사용자·데이터 내용은 쓰지 않는다.
+컨테이너: 재시작 횟수, 메모리 부족 종료 여부, 상태 확인 결과, 메모리·CPU 사용량.
+PostgreSQL: 컨테이너 안 127.0.0.1(trust)로 접속해 연결 수, 최대 연결 수, 가장 오래된 트랜잭션, 잠금 대기, DB 크기·롤백·교착을 읽는다.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+OUT_DIR = os.environ.get("OUT_DIR", "/var/lib/ject/textfile")
+SQL = """
+select 'conn', coalesce(state, 'none'), count(*) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid() group by 2;
+select 'max_conn', '', setting from pg_settings where name = 'max_connections';
+select 'oldest_xact', '', coalesce(max(extract(epoch from now() - xact_start)), 0)::bigint from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid();
+select 'lock_wait', '', count(*) from pg_locks where not granted;
+select 'db_size', datname, pg_database_size(datname) from pg_database where not datistemplate;
+select 'rollback', datname, xact_rollback from pg_stat_database where datname is not null and datname !~ '^template';
+select 'deadlock', datname, deadlocks from pg_stat_database where datname is not null and datname !~ '^template';
+"""
+PG = {
+    "conn": ("ject_pg_connections", "gauge", "state", "상태별 클라이언트 연결 수"),
+    "max_conn": ("ject_pg_max_connections", "gauge", None, "최대 연결 수"),
+    "oldest_xact": ("ject_pg_oldest_transaction_seconds", "gauge", None, "가장 오래 열린 트랜잭션(초)"),
+    "lock_wait": ("ject_pg_lock_waiting", "gauge", None, "잠금을 기다리는 요청 수"),
+    "db_size": ("ject_pg_database_size_bytes", "gauge", "datname", "DB 크기"),
+    "rollback": ("ject_pg_rollback_total", "counter", "datname", "롤백된 트랜잭션 누적"),
+    "deadlock": ("ject_pg_deadlocks_total", "counter", "datname", "교착 누적"),
+}
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=40, check=True).stdout
+
+
+def size(text):
+    text = text.strip()
+    for unit, mul in (("KiB", 2**10), ("MiB", 2**20), ("GiB", 2**30), ("kB", 10**3), ("MB", 10**6), ("GB", 10**9), ("B", 1)):
+        if text.endswith(unit):
+            return int(float(text[: -len(unit)]) * mul)
+    return 0
+
+
+def collect():
+    series = {}   # name -> (type, help, [(labels, value)])
+
+    def add(name, kind, help_, labels, value):
+        series.setdefault(name, (kind, help_, []))[2].append((labels, value))
+
+    ids = run("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project").split()
+    info = json.loads(run("docker", "inspect", *ids)) if ids else []
+    for c in info:
+        labels = c["Config"]["Labels"]
+        if not labels.get("com.docker.compose.project", "").startswith("ject-"):
+            continue
+        name, state = c["Name"].lstrip("/"), c["State"]
+        l = {"container": name, "project": labels["com.docker.compose.project"], "service": labels.get("com.docker.compose.service", "")}
+        add("ject_container_running", "gauge", "실행 중이면 1", l, int(state["Running"]))
+        add("ject_container_restart_count", "counter", "Docker가 다시 시작한 횟수", l, c["RestartCount"])
+        add("ject_container_oom_killed", "gauge", "메모리 상한을 넘겨 종료됐으면 1", l, int(state.get("OOMKilled", False)))
+        health = state.get("Health", {}).get("Status")
+        if health:
+            add("ject_container_healthy", "gauge", "상태 확인 통과면 1", l, int(health == "healthy"))
+        add("ject_container_memory_limit_bytes", "gauge", "메모리 상한(0은 없음)", l, c["HostConfig"].get("Memory", 0))
+    names = {c["Name"].lstrip("/") for c in info}
+    for row in run("docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}").splitlines():
+        name, cpu, mem = row.split("|")
+        if name in names and name.startswith("ject-"):
+            add("ject_container_cpu_percent", "gauge", "CPU 사용률(1코어=100)", {"container": name}, float(cpu.rstrip("%") or 0))
+            add("ject_container_memory_bytes", "gauge", "메모리 사용량", {"container": name}, size(mem.split("/")[0]))
+
+    for c in info:
+        if c["Config"]["Labels"].get("com.docker.compose.service") != "postgres" or not c["State"]["Running"]:
+            continue
+        name, up = c["Name"].lstrip("/"), 0
+        try:
+            out = run("docker", "exec", "-e", "PGAPPNAME=ject-metrics", "-e", "PGCONNECT_TIMEOUT=5", name, "sh", "-c",
+                      'psql -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -XtA -F "|" -c "$0"', SQL)
+            up = 1
+            for row in out.splitlines():
+                kind, label, value = row.split("|")
+                metric, typ, key, help_ = PG[kind]
+                add(metric, typ, help_, {"container": name, **({key: label} if key else {})}, value)
+        except (subprocess.SubprocessError, ValueError, KeyError) as e:
+            print(f"postgres 지표 실패 {name}: {type(e).__name__}", file=sys.stderr)
+        add("ject_pg_up", "gauge", "지표 조회 성공이면 1", {"container": name}, up)
+    return series
+
+
+def render(series):
+    lines = []
+    for name, (kind, help_, rows) in sorted(series.items()):
+        lines += [f"# HELP {name} {help_}", f"# TYPE {name} {kind}"]
+        for labels, value in rows:
+            body = ",".join(f'{k}="{v}"' for k, v in labels.items())
+            lines.append(f"{name}{{{body}}} {value}")
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    text = render(collect())
+    os.makedirs(OUT_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=OUT_DIR, prefix=".ject_host.")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, os.path.join(OUT_DIR, "ject_host.prom"))

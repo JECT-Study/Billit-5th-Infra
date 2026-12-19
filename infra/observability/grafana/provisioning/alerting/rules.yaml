@@ -632,6 +632,301 @@ groups:
           description: "sudo journalctl -k --since -1h | grep -i oom 으로 어떤 프로그램인지 확인하세요. 컨테이너 메모리 상한을 넘긴 경우와 서버 전체 메모리가 모자란 경우가 있습니다."
         isPaused: false
   - orgId: 1
+    name: "ject-container"
+    folder: "JECT"
+    interval: "1m"
+    rules:
+      - uid: "ject-container-restart"
+        title: "컨테이너가 저절로 다시 시작됨"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "increase(ject_container_restart_count[15m])"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.container }} 15분 안에 {{ $values.A.Value }}번 다시 시작"
+          description: "죽어서 Docker가 다시 띄운 것입니다(배포는 세지 않음). sudo docker logs --tail 200 <컨테이너>와 ject_container_oom_killed 값으로 메모리 상한 초과인지 확인하세요."
+        isPaused: false
+      - uid: "ject-container-memory"
+        title: "컨테이너 메모리 상한의 90% 초과"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "(ject_container_memory_bytes / on(host, container) (ject_container_memory_limit_bytes > 0)) * 100"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 90
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "10m"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.container }} 메모리 {{ $values.A.Value }}%"
+          description: "상한을 넘으면 강제 종료됩니다. 사용량 추이를 보고 상한(compose mem_limit)을 올리거나 원인을 줄이세요."
+        isPaused: false
+      - uid: "ject-container-unhealthy"
+        title: "컨테이너 상태 확인 실패"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "ject_container_healthy{container!~\".*standby.*\"}"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "lt"
+                    params:
+                      - 1
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "5m"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.container }} 상태 확인 실패 5분"
+          description: "sudo docker inspect <컨테이너> --format '{{json .State.Health}}'로 마지막 확인 결과를 보세요."
+        isPaused: false
+      - uid: "ject-container-metrics-stale"
+        title: "컨테이너·DB 지표 기록 멈춤"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "(label_replace(vector(1), \"host\", \"prod-app\", \"\", \"\") or label_replace(vector(1), \"host\", \"prod-data\", \"\", \"\") or label_replace(vector(1), \"host\", \"dev\", \"\", \"\")) unless on(host) (time() - node_textfile_mtime_seconds{file=~\".*ject_host.prom\"} < 600)"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 0
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "5m"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} 컨테이너·DB 지표가 10분 넘게 갱신되지 않음"
+          description: "systemctl status ject-host-metrics.timer ject-host-metrics.service로 확인하세요."
+        isPaused: false
+  - orgId: 1
+    name: "ject-db"
+    folder: "JECT"
+    interval: "1m"
+    rules:
+      - uid: "ject-pg-connections"
+        title: "DB 연결 수 80% 초과"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "sum by(host, container) (ject_pg_connections) / on(host, container) ject_pg_max_connections * 100"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 80
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "5m"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.container }} 연결 {{ $values.A.Value }}%"
+          description: "최대 연결 수에 닿으면 새 접속이 거절됩니다. 상태별 연결 수(ject_pg_connections)에서 idle in transaction이 많은지 보세요."
+        isPaused: false
+      - uid: "ject-pg-long-transaction"
+        title: "10분 넘게 열린 DB 트랜잭션"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "ject_pg_oldest_transaction_seconds"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 600
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.container }} 트랜잭션 {{ $values.A.Value }}초째 열림"
+          description: "잠금을 잡고 있으면 다른 요청이 멈춥니다. pg_stat_activity에서 xact_start가 오래된 세션을 확인하세요."
+        isPaused: false
+      - uid: "ject-pg-down"
+        title: "DB 지표 조회 실패"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: "prom"
+            model:
+              refId: "A"
+              expr: "ject_pg_up"
+              instant: true
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "lt"
+                    params:
+                      - 1
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "3m"
+        labels:
+          severity: "critical"
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.container }} DB가 지표 조회에 응답하지 않음"
+          description: "sudo docker ps, sudo docker logs --tail 100 <컨테이너>로 DB 상태를 확인하세요."
+        isPaused: false
+  - orgId: 1
+    name: "ject-edge"
+    folder: "JECT"
+    interval: "1m"
+    rules:
+      - uid: "ject-nginx-5xx"
+        title: "Nginx 5xx 응답"
+        condition: "C"
+        data:
+          - refId: "A"
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: "loki"
+            model:
+              refId: "A"
+              expr: "sum by(host, status) (count_over_time({service=\"nginx\"} | json status=\"status\", path=\"path\" | status >= 500 | path !~ \"/readyz|/healthz\" [5m]))"
+              queryType: "instant"
+              intervalMs: 30000
+              maxDataPoints: 43200
+          - refId: "C"
+            datasourceUid: "__expr__"
+            model:
+              refId: "C"
+              type: "threshold"
+              expression: "A"
+              conditions:
+                - evaluator:
+                    type: "gt"
+                    params:
+                      - 5
+        noDataState: "OK"
+        execErrState: "Alerting"
+        for: "0s"
+        labels:
+          severity: "warning"
+        annotations:
+          summary: "{{ $labels.host }} Nginx {{ $labels.status }} 응답 5분간 {{ $values.A.Value }}건"
+          description: "앱에 닿지 못한 502·504도 포함합니다(앱 지표에는 안 잡힘). {unit=\"ject-deploy\"} 로그로 배포 중이었는지 먼저 보세요."
+        isPaused: false
+  - orgId: 1
     name: "ject-app"
     folder: "JECT"
     interval: "1m"

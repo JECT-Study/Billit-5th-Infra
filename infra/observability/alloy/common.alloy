@@ -102,22 +102,49 @@ loki.source.docker "compose" {
   forward_to       = [loki.relabel.require_job.receiver]
 }
 
-// systemd의 JECT 작업(백업·복원 시험·인증서 갱신·알림 중계) 로그
+// systemd 로그: JECT 작업(ject-*.service 전부), Docker 데몬, 커널(메모리 부족 종료·디스크 오류), 배포 기록(ject-deploy가 logger로 남김).
+// SSH 로그인 기록은 접속 IP가 실려 있어, Tailscale은 양이 많아(10분 100줄대) 모으지 않는다.
 loki.relabel "journal" {
   forward_to = []
   rule {
+    source_labels = ["__journal__systemd_unit", "__journal__transport", "__journal_syslog_identifier"]
+    separator     = ";"
+    regex         = "(ject-[^;]*|docker\\.service);.*|[^;]*;kernel;.*|.*;ject-deploy"
+    action        = "keep"
+  }
+  rule {
     source_labels = ["__journal__systemd_unit"]
     target_label  = "unit"
+  }
+  rule {
+    source_labels = ["__journal__transport"]
+    regex         = "kernel"
+    target_label  = "unit"
+    replacement   = "kernel"
+  }
+  rule {
+    source_labels = ["__journal_syslog_identifier"]
+    regex         = "ject-deploy"
+    target_label  = "unit"
+    replacement   = "ject-deploy"
   }
 }
 
 loki.source.journal "ject" {
   path          = "/var/log/journal"
   max_age       = "12h"
-  matches       = "_SYSTEMD_UNIT=ject-pg-backup.service _SYSTEMD_UNIT=ject-pg-restore-test.service _SYSTEMD_UNIT=ject-certbot-renew.service _SYSTEMD_UNIT=ject-alert-relay.service _SYSTEMD_UNIT=ject-backup-metrics.service"
   relabel_rules = loki.relabel.journal.rules
   labels        = {"job" = "systemd"}
-  forward_to    = [loki.relabel.require_job.receiver]
+  forward_to    = [loki.process.journal.receiver]
+}
+
+// 커널이 컨테이너가 뜨고 내릴 때마다 남기는 가상 네트워크 줄은 버린다(재시작 한 번에 수십 줄).
+loki.process "journal" {
+  stage.drop {
+    expression          = "^(br-[0-9a-f]+: port|veth[0-9a-f]+|device veth|IPv6: ADDRCONF|docker0: port|audit: )"
+    drop_counter_reason = "kernel_netdev"
+  }
+  forward_to = [loki.relabel.require_job.receiver]
 }
 
 // 위 drop 규칙은 대상의 라벨만 비우고 수집은 계속한다(실측: 라벨 없는 Alloy 로그가 들어옴) → 라벨(job) 없는 줄은 여기서 버린다.
@@ -139,10 +166,10 @@ loki.process "mask" {
     expression          = "(?i)(analyzeResult|receipt_raw|raw_receipt|ocr_raw|ocr_text)"
     drop_counter_reason = "receipt_raw"
   }
-  // 운영 DB 상태 확인(pg_isready, 컨테이너 안 127.0.0.1)이 10초마다 남기는 접속 기록 4줄을 버린다.
+  // 운영 DB 상태 확인(pg_isready, 컨테이너 안 127.0.0.1)과 지표 수집(ject-host-metrics, application_name=ject-metrics)이 남기는 접속 기록을 버린다.
   // 사람이 127.0.0.1로 접속하면 application_name이 달라 "connection authorized" 줄은 남는다.
   stage.drop {
-    expression          = "client=127\\.0\\.0\\.1 LOG:  (connection received:|connection authenticated: user=\"ject_admin\"|connection authorized: .*application_name=pg_isready|disconnection: .*user=ject_admin database=postgres )"
+    expression          = "client=127\\.0\\.0\\.1 LOG:  (connection received:|connection authenticated: user=\"ject_admin\"|connection authorized: .*application_name=(?:pg_isready|ject-metrics)|disconnection: .*user=ject_admin database=postgres )"
     drop_counter_reason = "pg_healthcheck"
   }
   stage.replace {

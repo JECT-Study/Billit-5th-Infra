@@ -17,6 +17,8 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | `scripts/ject-pg-restore-test` | 버킷 백업을 격리 임시 컨테이너(--network none)에 복원해 행 수 비교(매월 1일) |
 | `scripts/ject-cert` | Let's Encrypt 발급·갱신(webroot), 갱신 시에만 Nginx 재적용 |
 | `scripts/ject-domain` | 서비스 주소 확인(`show`)·발급 시험(`check`)·전환(`switch`). 옛 이름은 남긴다 |
+| `scripts/ject-deploy` (무중단) | BE는 새 이미지의 예비 앱(`be-standby`)을 먼저 띄워 준비를 확인하고, 같은 이름(`be`)으로 요청을 나눠 받게 한 뒤 본 컨테이너를 교체하고 예비 앱을 지운다. 새 이미지가 준비되지 않으면 동작 중인 앱을 건드리지 않는다. 배포는 기동 시간의 약 2배가 걸린다(개발 약 5분). 두 앱이 잠시 함께 돌므로 DB 변경(Flyway)은 이전 버전 앱이 계속 동작할 수 있게 만든다. `deploy.conf`의 `ZERO_DOWNTIME=0`이면 예전처럼 바로 교체한다. `DNS_SETTLE`(기본 12초)·`STANDBY_HOLD`(기본 30초)로 대기 시간을 바꾼다. |
+| `scripts/ject-host-metrics` + `systemd/ject-host-metrics.{service,timer}` | 3대 공통. 1분마다 컨테이너(재시작 횟수·메모리 부족 종료·상태 확인·메모리·CPU)와 PostgreSQL(연결 수·최대 연결·가장 오래된 트랜잭션·잠금 대기·DB 크기·롤백·교착) 지표를 `/var/lib/ject/textfile/ject_host.prom`에 쓴다. 기존 서버에는 스크립트와 unit 2개를 복사하고 `systemctl enable --now ject-host-metrics.timer`만 실행한다. |
 | `scripts/render-nginx.sh` | 인증서 유무에 따라 Nginx 설정 생성. 관리 경로(/actuator 등) 차단, 쿼리 문자열 없는 JSON 접근 로그 |
 | `scripts/ject-release` | 개발 VM의 release(시험) 환경 켜기·끄기(`up`·`down`·`status`) |
 | `scripts/ject-user` | 개발자 계정 추가·잠금(공개키 검사, 개인키 거부) |

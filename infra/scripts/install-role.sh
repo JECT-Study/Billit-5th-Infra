@@ -126,6 +126,10 @@ esac
 # 역할별 Alloy 설정: 공통 + 앱 지표(prod-app, dev) + 관측 도구·공인 주소 시험(dev)
 install -m 0644 "$SRC/compose/agent.yaml" /opt/ject/compose/
 install -d -m 0755 /etc/ject/alloy /var/lib/ject/textfile
+# 컨테이너·DB 지표(3대 공통): 1분마다 textfile로 쓴다.
+install -m 0755 "$SRC/scripts/ject-host-metrics" /opt/ject/bin/
+install -m 0644 "$SRC/systemd/ject-host-metrics."{service,timer} /etc/systemd/system/
+systemctl daemon-reload; systemctl enable --now ject-host-metrics.timer >/dev/null
 install -d -m 0700 /srv/ject/observability/alloy
 rm -f /etc/ject/alloy/*.alloy
 install -m 0644 "$SRC/observability/alloy/common.alloy" /etc/ject/alloy/
