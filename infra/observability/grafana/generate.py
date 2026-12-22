@@ -203,7 +203,7 @@ RULES = {
         rule("ject-container-unhealthy", "컨테이너 상태 확인 실패",
              'ject_container_healthy{container!~".*standby.*"}', "lt", 1, "5m", "warning",
              f"{HOST} {{{{ $labels.container }}}} 상태 확인 실패 5분",
-             "sudo docker inspect <컨테이너> --format '{{json .State.Health}}'로 마지막 확인 결과를 보세요."),
+             "sudo docker inspect <컨테이너>의 State.Health에서 마지막 확인 결과를 보세요."),
         rule("ject-container-metrics-stale", "컨테이너·DB 지표 기록 멈춤",
              f'({expected(NODE_HOSTS)}) unless on(host) (time() - node_textfile_mtime_seconds{{file=~".*ject_host.prom"}} < 600)',
              "gt", 0, "5m", "warning",
@@ -241,9 +241,13 @@ RULES = {
     ],
     "ject-edge": [
         rule("ject-nginx-5xx", "Nginx 5xx 응답",
-             'sum by(host, status) (count_over_time({service="nginx"} | json status="status", path="path" | status >= 500 '
-             '| path !~ "/readyz|/healthz" [5m]))', "gt", 5, "0s", "warning",
-             f"{HOST} Nginx {{{{ $labels.status }}}} 응답 5분간 {VAL}건",
+             # 모든 요청은 운영 앱 VM의 Nginx를 거친다. 개발 Nginx 로그까지 세면 같은 요청을 두 번 센다.
+             # 꺼 둔 release는 뺀다(켜져 있을 때는 ject-release-probe-fail이 본다).
+             # 운영 웹은 FE 첫 배포 전이라 API 경로만 센다. 첫 배포 뒤 `or path` 조건을 지운다(ALERT-RUNBOOK.md).
+             'sum by(vhost, status) (count_over_time({service="nginx", host="prod-app"} '
+             '| json status="status", path="path", vhost="host" | status >= 500 | path !~ "/readyz|/healthz" '
+             '| vhost !~ "release[.].*" | (vhost =~ "dev[.].*" or path =~ "/api/.*") [5m]))', "gt", 5, "0s", "warning",
+             f"{{{{ $labels.vhost }}}} Nginx {{{{ $labels.status }}}} 응답 5분간 {VAL}건",
              "앱에 닿지 못한 502·504도 포함합니다(앱 지표에는 안 잡힘). {unit=\"ject-deploy\"} 로그로 배포 중이었는지 먼저 보세요.",
              ds=LOKI, rng=300),
     ],

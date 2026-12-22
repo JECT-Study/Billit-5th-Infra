@@ -27,7 +27,7 @@ trace만 받는다. 개발 BE는 OTel Java agent로 연결했다(아래 「개�
   `http.route`, DB 동작·테이블 이름을 더 남긴다. 형식이 맞지 않는 이름은 `operation`으로 바꾼다.
 - Tempo 입력4KiB/s·burst1MiB, 동시 trace100·trace당256KiB.
   로컬 전용 파일시스템 최대1GiB가 WAL/블록의 물리적 경계다.
-  retention6h는 비동기 정리 기준이며 6시간 즉시 삭제 보증이 아니다.
+  retention72h는 비동기 정리 기준이며 72시간 즉시 삭제 보증이 아니다.
   용량 부족 시 수집 실패를 허용하며 자동으로 다른 디스크에 쓰거나 데이터를 지우지 않는다.
   컨테이너 로그는 각5MiB×2, 임시공간도 별도 제한한다.
 - proxy는 UID101, read-only, capabilities 없음, pids32, tmpfs8MiB다.

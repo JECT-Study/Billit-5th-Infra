@@ -739,7 +739,7 @@ groups:
           severity: "warning"
         annotations:
           summary: "{{ $labels.host }} {{ $labels.container }} 상태 확인 실패 5분"
-          description: "sudo docker inspect <컨테이너> --format '{{json .State.Health}}'로 마지막 확인 결과를 보세요."
+          description: "sudo docker inspect <컨테이너>의 State.Health에서 마지막 확인 결과를 보세요."
         isPaused: false
       - uid: "ject-container-metrics-stale"
         title: "컨테이너·DB 지표 기록 멈춤"
@@ -977,7 +977,7 @@ groups:
             datasourceUid: "loki"
             model:
               refId: "A"
-              expr: "sum by(host, status) (count_over_time({service=\"nginx\"} | json status=\"status\", path=\"path\" | status >= 500 | path !~ \"/readyz|/healthz\" [5m]))"
+              expr: "sum by(vhost, status) (count_over_time({service=\"nginx\", host=\"prod-app\"} | json status=\"status\", path=\"path\", vhost=\"host\" | status >= 500 | path !~ \"/readyz|/healthz\" | vhost !~ \"release[.].*\" | (vhost =~ \"dev[.].*\" or path =~ \"/api/.*\") [5m]))"
               queryType: "instant"
               intervalMs: 30000
               maxDataPoints: 43200
@@ -998,7 +998,7 @@ groups:
         labels:
           severity: "warning"
         annotations:
-          summary: "{{ $labels.host }} Nginx {{ $labels.status }} 응답 5분간 {{ $values.A.Value }}건"
+          summary: "{{ $labels.vhost }} Nginx {{ $labels.status }} 응답 5분간 {{ $values.A.Value }}건"
           description: "앱에 닿지 못한 502·504도 포함합니다(앱 지표에는 안 잡힘). {unit=\"ject-deploy\"} 로그로 배포 중이었는지 먼저 보세요."
         isPaused: false
   - orgId: 1
