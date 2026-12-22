@@ -1192,7 +1192,7 @@ groups:
             datasourceUid: "loki"
             model:
               refId: "A"
-              expr: "sum by(env, event) (count_over_time({service=\"be\", env=~\"dev|prod\", level=\"error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [10m]))"
+              expr: "sum by(env, event) (count_over_time({service=~\"be|be-standby\", env=~\"dev|prod\", level=\"error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [10m]))"
               queryType: "instant"
               intervalMs: 30000
               maxDataPoints: 43200

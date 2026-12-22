@@ -18,8 +18,8 @@ proxy_common='
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
-        # 배포로 사라진 컨테이너 주소에 걸리면 2초 안에 포기하고 다른 주소로 다시 보낸다(기본 60초).
-        proxy_connect_timeout 2s;
+        # 배포로 사라진 컨테이너 주소에 걸리면 0.5초 안에 포기하고 다른 주소로 다시 보낸다(기본 60초).
+        proxy_connect_timeout 500ms;
         proxy_read_timeout 60s;'
 
 # 개발 게이트웨이는 운영 nginx 뒤에 있으니 앞단의 X-Forwarded-Proto를 덮어쓰면 안 된다

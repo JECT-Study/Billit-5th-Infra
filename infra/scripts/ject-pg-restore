@@ -35,10 +35,12 @@ finish() {
     result=failed
     if [ "$RENAMED" = 1 ]; then
       echo "복원 실패: 원래 DB로 되돌립니다" >&2
+      # 복원 도중 PostgreSQL이 죽었으면 다시 켜져 접속을 받을 때까지 기다린다.
+      for _ in $(seq 1 60); do psqlq postgres 'SELECT 1' >/dev/null 2>&1 && break; sleep 5; done
       if psqlq postgres "DROP DATABASE IF EXISTS $APP_DB WITH (FORCE)" && psqlq postgres "ALTER DATABASE $OLD_DB RENAME TO $APP_DB"; then
         result=reverted
       else
-        echo "되돌리기 실패: 원래 데이터는 $OLD_DB 에 있습니다" >&2
+        echo "되돌리기 실패: 원래 데이터는 $OLD_DB 에 있습니다. DB가 켜지면 $APP_DB 를 지우고 $OLD_DB 의 이름을 $APP_DB 로 바꾸세요." >&2
       fi
     fi
   fi

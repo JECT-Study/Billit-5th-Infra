@@ -137,13 +137,43 @@ svc_healthy() {   # service
 
 standby_down() { compose --profile standby rm -sf "$1-standby" >/dev/null 2>&1 || true; }   # service
 
+in_netns() { local pid; pid="$(docker inspect -f '{{.State.Pid}}' "$1")" && [ "$pid" -gt 0 ] && nsenter -t "$pid" -n "${@:2}"; }   # cid command...
+gate() { in_netns "$2" iptables "$1" INPUT ! -i lo -p tcp --dport 8080 -j REJECT --reject-with tcp-reset; }   # -I|-D cid
+
+# BE를 띄우고 데운 뒤에만 요청을 받게 한다. 컨테이너는 켜지는 순간 `be` 이름에 들어가는데 JVM의 첫 응답은 6초 넘게 걸린다.
+# 그동안 앱 포트를 컨테이너 밖에서만 거절하면 Nginx가 다른 앱으로 다시 보낸다. 규칙은 컨테이너가 다시 켜지면 사라진다.
+GATED=""
+trap '[ -z "$GATED" ] || gate -D "$GATED" 2>/dev/null || true' EXIT
+up_warm() {   # service (다른 BE가 요청을 받고 있을 때만 쓴다)
+  local cid fast=0 rc=0
+  compose --profile standby up -d --no-deps "$1" || return 1
+  cid="$(compose --profile standby ps -q "$1" | head -1)"
+  if gate -I "$cid"; then GATED="$cid"; else log "앱 포트를 닫지 못해 데우는 동안에도 요청을 받습니다"; fi
+  compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1" || rc=1
+  if [ "$rc" = 0 ]; then
+    # 1초 안에 연달아 5번 답할 때까지 부른다. 로그인이 필요한 경로도 불러 인증 처리까지 데운다(401이 정상).
+    for _ in $(seq 1 30); do
+      in_netns "$cid" curl -s -m 10 -o /dev/null http://127.0.0.1:8080/api/v1/trips || true
+      if in_netns "$cid" curl -s -m 1 -o /dev/null http://127.0.0.1:8080/readyz; then fast=$((fast + 1)); else fast=0; fi
+      [ "$fast" -lt 5 ] || break
+    done
+    [ "$fast" -ge 5 ] || log "데우기가 끝나지 않았지만 준비 확인으로 넘어갑니다"
+  fi
+  if [ -n "$GATED" ]; then gate -D "$cid" && GATED="" || rc=1; fi
+  return "$rc"
+}
+up_service() {   # service
+  if [ "${1%-standby}" = be ]; then up_warm "$1"
+  else compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1"; fi
+}
+
 # 예비 앱을 새 이미지로 띄워 준비될 때까지 기다린다. 실패하면 지우고 1을 돌려준다(운영 중인 앱은 건드리지 않음).
 standby_up() {   # service image
   local svc="$1" cid ok=0 target
   case "$svc" in be) target=8080/readyz ;; fe) target=3000/healthz ;; *) return 1 ;; esac
   local -x "JECT_${svc^^}_STANDBY_IMAGE=$2"
   standby_down "$svc"
-  compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$svc-standby" \
+  up_service "$svc-standby" \
     || { log "예비 앱 기동 실패"; standby_down "$svc"; return 1; }
   cid="$(compose --profile standby ps -q "$svc-standby" | head -1)"
   for _ in $(seq 1 30); do
@@ -170,9 +200,10 @@ switch_to() {   # service var image [recover]
     standby=1; sleep "$DNS_SETTLE"
   fi
   set_release "$2" "$3" || { standby_down "$1"; return 1; }
-  compose up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1" && ready_checks "$1" || rc=1
+  if [ "$standby" = 1 ]; then up_service "$1"
+  else compose up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1"; fi && ready_checks "$1" || rc=1
   if [ "$standby" = 1 ]; then
-    # 방금 뜬 앱은 첫 요청들이 느리다. 예비 앱과 요청을 나눠 받게 잠시 함께 둔다.
+    # Nginx가 새로 뜬 앱의 주소를 알 때까지 예비 앱을 함께 둔다.
     [ "$rc" = 0 ] && sleep "$STANDBY_HOLD"
     standby_down "$1"
   fi

@@ -276,7 +276,7 @@ RULES = {
              f"{HOST} {{{{ $labels.service }}}} 오류 로그 5분간 {VAL}건",
              "Grafana 「JECT 로그」에서 level=error로 원인을 확인하세요.", ds=LOKI, rng=300),
         rule("ject-be-error-event", "서버 오류 기록",
-             'sum by(env, event) (count_over_time({service="be", env=~"dev|prod", level="error"} | json message="message" '
+             'sum by(env, event) (count_over_time({service=~"be|be-standby", env=~"dev|prod", level="error"} | json message="message" '
              '| regexp "event=(?P<event>[a-z_]+)" [10m]))', "gt", 0, "0s", "warning",
              "{{ $labels.env }} 서버 오류 {{ $labels.event }} 10분간 {{ $values.A.Value }}건",
              "Grafana 「JECT 서버 이상」의 오류·경고 원본 로그에서 원인을 확인하세요.", ds=LOKI, rng=600),
@@ -884,12 +884,12 @@ def health():
     """서버가 조용히 실패하는 곳. 요청 오류만 봐서는 드러나지 않는 이유·예약 작업·외부 호출을 모은다."""
     b = Board("ject-health", "JECT 서버 이상", ["ject"], time_from="now-24h", links=board_links())
     b.var("host", 'label_values(up{job="app"}, host)', label="앱 서버")
-    be = '{service="be", host=~"$host"}'
-    warn = '{service="be", host=~"$host", level=~"warn|error"}'
+    be = '{service=~"be|be-standby", host=~"$host"}'
+    warn = '{service=~"be|be-standby", host=~"$host", level=~"warn|error"}'
     big = dict(STAT, textMode="value", colorMode="value")
     red = {"thresholds": thresholds((None, GREEN), (1, RED)), "noValue": "0"}
     orange = {"thresholds": thresholds((None, GREEN), (1, ORANGE)), "noValue": "0"}
-    logcount = lambda level: [q(f'sum(count_over_time({{service="be", host=~"$host", level="{level}"}} [$__range])) or vector(0)',
+    logcount = lambda level: [q(f'sum(count_over_time({{service=~"be|be-standby", host=~"$host", level="{level}"}} [$__range])) or vector(0)',
                                 instant=True, range=False, queryType="instant")]
     now = lambda expr: [q(expr, instant=True, range=False)]
     b.stat("오류 로그", logcount("error"), ds=LOKI, unit="short", field=red, options=big)
@@ -936,6 +936,14 @@ def health():
     b.ts("평균 응답 시간", [q(f'sum by(client_name) (rate({hc}_sum{sel}[$__rate_interval])) / sum by(client_name) (rate({hc}_count{sel}[$__rate_interval]))', "{{client_name}}")],
          w=8, unit="s", options=TS_LIST)
     b.ts("가장 느린 호출", [q(f'max by(client_name) ({hc}_max{sel})', "{{client_name}}")], w=8, unit="s", options=TS_LIST)
+
+    tokens = lambda field, label: q(
+        f'sum by(model) (sum_over_time({be} |= "event=gemini_tokens_used" | json message="message" '
+        '| regexp "model=(?P<model>[^ ]+) inputTokens=(?P<input>[0-9]+) outputTokens=(?P<output>[0-9]+) thoughtTokens=(?P<thought>[0-9]+)" '
+        f'| unwrap {field} | __error__="" [$__auto]))', "{{model}} " + label)
+    b.ts("Gemini 토큰 사용량", [tokens("input", "입력"), tokens("output", "출력"), tokens("thought", "생각")],
+         w=24, h=7, ds=LOKI, unit="short", field=BARS_FIELD, options=TS_SUM_RIGHT,
+         desc="영수증 인식 요금은 토큰 수로 정해집니다. 생각 토큰은 출력 요금으로 계산합니다. 2026-12-22 이후 기록만 있습니다.")
 
     b.row("예약 작업·대기열")
     ts = 'tasks_scheduled_execution_seconds'

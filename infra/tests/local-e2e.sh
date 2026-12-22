@@ -118,11 +118,14 @@ build() {   # tag version [bad]
   if [ "${3:-}" = bad ]; then
     printf 'FROM %s\nENV FAIL_READY=1\n' "$REG/ject/smoke:$1" > "$dir/Dockerfile"
     docker build -q -t "$REG/ject/smoke:$1" "$dir" >/dev/null
+  elif [ "${3:-}" = cold ]; then   # 막 켜진 JVM처럼 처음 15초 동안 응답이 4초 걸리는 앱
+    printf 'FROM %s\nENV COLD_START_SECONDS=15\n' "$REG/ject/smoke:$1" > "$dir/Dockerfile"
+    docker build -q -t "$REG/ject/smoke:$1" "$dir" >/dev/null
   fi
   docker push -q "$REG/ject/smoke:$1" >/dev/null
   docker inspect --format '{{index .RepoDigests 0}}' "$REG/ject/smoke:$1"
 }
-V1=$(build v1 v1); V2=$(build v2 v2-bad bad); V3=$(build v3 v3)
+V1=$(build v1 v1); V2=$(build v2 v2-bad bad); V3=$(build v3 v3 cold)
 printf 'PG_x %s\n' "" >/dev/null
 echo "$APP_PW $REDIS_PW" | bash /opt/ject/bin/setup-secrets.sh prod-app-env "$HOST_IP"
 bash /opt/ject/bin/render-nginx.sh edge

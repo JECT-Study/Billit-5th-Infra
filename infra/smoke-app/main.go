@@ -6,7 +6,7 @@
 //	GET /version  빌드 커밋
 //	관리 포트 8081: GET /actuator/prometheus  최소 지표(Spring 앱과 같은 경로라 서버의 수집 설정을 그대로 쓴다)
 //
-// 환경변수: PORT, MANAGEMENT_PORT(기본 8081), DB_HOST, DB_PORT, REDIS_HOST, REDIS_PORT, REDIS_PASSWORD_FILE, FAIL_READY(시험용)
+// 환경변수: PORT, MANAGEMENT_PORT(기본 8081), DB_HOST, DB_PORT, REDIS_HOST, REDIS_PORT, REDIS_PASSWORD_FILE, FAIL_READY(시험용), COLD_START_SECONDS(시험용: 3초 뒤 포트를 열고 이 시간 동안 /readyz가 4초 걸림)
 // 빌드 인자 FAIL_READY_DEFAULT=1로 만든 이미지는 /readyz가 항상 실패한다(배포 실패·자동 복구 시험용 "broken" 변형).
 package main
 
@@ -108,11 +108,20 @@ func main() {
 	redisAddr := net.JoinHostPort(env("REDIS_HOST", ""), env("REDIS_PORT", "6379"))
 	redisPwFile := os.Getenv("REDIS_PASSWORD_FILE")
 
+	coldSeconds, _ := strconv.Atoi(os.Getenv("COLD_START_SECONDS"))
+	if coldSeconds > 0 {
+		time.Sleep(3 * time.Second) // JVM처럼 켜진 뒤 한참 지나 포트를 연다
+	}
+	coldUntil := time.Now().Add(time.Duration(coldSeconds) * time.Second)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if time.Now().Before(coldUntil) {
+			time.Sleep(4 * time.Second)
+		}
 		if os.Getenv("FAIL_READY") == "1" || failReady == "1" {
 			http.Error(w, "not ready\n", http.StatusServiceUnavailable)
 			return

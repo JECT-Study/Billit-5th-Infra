@@ -97,7 +97,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum(count_over_time({service=\"be\", host=~\"$host\", level=\"error\"} [$__range])) or vector(0)",
+     "expr": "sum(count_over_time({service=~\"be|be-standby\", host=~\"$host\", level=\"error\"} [$__range])) or vector(0)",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -161,7 +161,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum(count_over_time({service=\"be\", host=~\"$host\", level=\"warn\"} [$__range])) or vector(0)",
+     "expr": "sum(count_over_time({service=~\"be|be-standby\", host=~\"$host\", level=\"warn\"} [$__range])) or vector(0)",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -367,7 +367,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum by(level, event) (count_over_time({service=\"be\", host=~\"$host\", level=~\"warn|error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [$__range]))",
+     "expr": "sum by(level, event) (count_over_time({service=~\"be|be-standby\", host=~\"$host\", level=~\"warn|error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [$__range]))",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -442,7 +442,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum by(event) (count_over_time({service=\"be\", host=~\"$host\", level=~\"warn|error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [$__auto]))",
+     "expr": "sum by(event) (count_over_time({service=~\"be|be-standby\", host=~\"$host\", level=~\"warn|error\"} | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" [$__auto]))",
      "legendFormat": "{{event}}"
     }
    ],
@@ -510,7 +510,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum by(status, code, fields, auth) (count_over_time({service=\"be\", host=~\"$host\"} |= \"error_code\" | json status=\"status\", code=\"error_code\", fields=\"error_fields\", auth=\"auth_failure\" | code!=\"\" | label_format auth=`{{regexReplaceAll \" at .*\" .auth \"\"}}` [$__range]))",
+     "expr": "sum by(status, code, fields, auth) (count_over_time({service=~\"be|be-standby\", host=~\"$host\"} |= \"error_code\" | json status=\"status\", code=\"error_code\", fields=\"error_fields\", auth=\"auth_failure\" | code!=\"\" | label_format auth=`{{regexReplaceAll \" at .*\" .auth \"\"}}` [$__range]))",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -588,7 +588,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "sum by(event, provider, reason) (count_over_time({service=\"be\", host=~\"$host\"} |~ \"event=(social_id_token|refresh_token)_rejected\" | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" | regexp \"provider=(?P<provider>[A-Z]+)\" | regexp \"reason=(?P<reason>.+?)( at .*| sessionId=.*)?$\" [$__range]))",
+     "expr": "sum by(event, provider, reason) (count_over_time({service=~\"be|be-standby\", host=~\"$host\"} |~ \"event=(social_id_token|refresh_token)_rejected\" | json message=\"message\" | regexp \"event=(?P<event>[a-z_]+)\" | regexp \"provider=(?P<provider>[A-Z]+)\" | regexp \"reason=(?P<reason>.+?)( at .*| sessionId=.*)?$\" [$__range]))",
      "instant": true,
      "range": false,
      "queryType": "instant"
@@ -819,13 +819,89 @@
    }
   },
   {
-   "type": "row",
-   "title": "예약 작업·대기열",
+   "type": "timeseries",
+   "title": "Gemini 토큰 사용량",
    "id": 15,
-   "collapsed": false,
    "gridPos": {
     "x": 0,
     "y": 33,
+    "w": 24,
+    "h": 7
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by(model) (sum_over_time({service=~\"be|be-standby\", host=~\"$host\"} |= \"event=gemini_tokens_used\" | json message=\"message\" | regexp \"model=(?P<model>[^ ]+) inputTokens=(?P<input>[0-9]+) outputTokens=(?P<output>[0-9]+) thoughtTokens=(?P<thought>[0-9]+)\" | unwrap input | __error__=\"\" [$__auto]))",
+     "legendFormat": "{{model}} 입력"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by(model) (sum_over_time({service=~\"be|be-standby\", host=~\"$host\"} |= \"event=gemini_tokens_used\" | json message=\"message\" | regexp \"model=(?P<model>[^ ]+) inputTokens=(?P<input>[0-9]+) outputTokens=(?P<output>[0-9]+) thoughtTokens=(?P<thought>[0-9]+)\" | unwrap output | __error__=\"\" [$__auto]))",
+     "legendFormat": "{{model}} 출력"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by(model) (sum_over_time({service=~\"be|be-standby\", host=~\"$host\"} |= \"event=gemini_tokens_used\" | json message=\"message\" | regexp \"model=(?P<model>[^ ]+) inputTokens=(?P<input>[0-9]+) outputTokens=(?P<output>[0-9]+) thoughtTokens=(?P<thought>[0-9]+)\" | unwrap thought | __error__=\"\" [$__auto]))",
+     "legendFormat": "{{model}} 생각"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 1,
+      "fillOpacity": 70,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "axisSoftMin": 0
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "showLegend": true,
+     "calcs": [
+      "sum"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "description": "영수증 인식 요금은 토큰 수로 정해집니다. 생각 토큰은 출력 요금으로 계산합니다. 2026-12-22 이후 기록만 있습니다."
+  },
+  {
+   "type": "row",
+   "title": "예약 작업·대기열",
+   "id": 16,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 40,
     "w": 24,
     "h": 1
    },
@@ -834,10 +910,10 @@
   {
    "type": "table",
    "title": "예약 작업 실행 결과",
-   "id": 16,
+   "id": 17,
    "gridPos": {
     "x": 0,
-    "y": 34,
+    "y": 41,
     "w": 8,
     "h": 8
    },
@@ -911,10 +987,10 @@
   {
    "type": "timeseries",
    "title": "작업별 걸린 시간(최대)",
-   "id": 17,
+   "id": 18,
    "gridPos": {
     "x": 8,
-    "y": 34,
+    "y": 41,
     "w": 8,
     "h": 8
    },
@@ -964,10 +1040,10 @@
   {
    "type": "timeseries",
    "title": "기다리는 푸시·이벤트 작업",
-   "id": 18,
+   "id": 19,
    "gridPos": {
     "x": 16,
-    "y": 34,
+    "y": 41,
     "w": 8,
     "h": 8
    },
@@ -1018,11 +1094,11 @@
   {
    "type": "row",
    "title": "컨테이너·DB (모든 서버, 1분마다 기록)",
-   "id": 19,
+   "id": 20,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 42,
+    "y": 49,
     "w": 24,
     "h": 1
    },
@@ -1031,10 +1107,10 @@
   {
    "type": "timeseries",
    "title": "컨테이너 메모리(상한 대비)",
-   "id": 20,
+   "id": 21,
    "gridPos": {
     "x": 0,
-    "y": 43,
+    "y": 50,
     "w": 12,
     "h": 8
    },
@@ -1085,10 +1161,10 @@
   {
    "type": "timeseries",
    "title": "컨테이너 CPU(1코어=100%)",
-   "id": 21,
+   "id": 22,
    "gridPos": {
     "x": 12,
-    "y": 43,
+    "y": 50,
     "w": 12,
     "h": 8
    },
@@ -1138,10 +1214,10 @@
   {
    "type": "timeseries",
    "title": "저절로 다시 시작한 횟수(15분)",
-   "id": 22,
+   "id": 23,
    "gridPos": {
     "x": 0,
-    "y": 51,
+    "y": 58,
     "w": 8,
     "h": 8
    },
@@ -1194,10 +1270,10 @@
   {
    "type": "timeseries",
    "title": "DB 연결 수",
-   "id": 23,
+   "id": 24,
    "gridPos": {
     "x": 8,
-    "y": 51,
+    "y": 58,
     "w": 8,
     "h": 8
    },
@@ -1256,10 +1332,10 @@
   {
    "type": "timeseries",
    "title": "오래 열린 트랜잭션·잠금 대기",
-   "id": 24,
+   "id": 25,
    "gridPos": {
     "x": 16,
-    "y": 51,
+    "y": 58,
     "w": 8,
     "h": 8
    },
@@ -1318,10 +1394,10 @@
   {
    "type": "logs",
    "title": "느린 쿼리(개발 0.5초·운영 1초 이상)·잠금 대기",
-   "id": 25,
+   "id": 26,
    "gridPos": {
     "x": 0,
-    "y": 59,
+    "y": 66,
     "w": 24,
     "h": 8
    },
@@ -1355,11 +1431,11 @@
   {
    "type": "row",
    "title": "배포·서버 작업·추적",
-   "id": 26,
+   "id": 27,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 67,
+    "y": 74,
     "w": 24,
     "h": 1
    },
@@ -1368,10 +1444,10 @@
   {
    "type": "logs",
    "title": "배포 기록과 서버 작업 실패",
-   "id": 27,
+   "id": 28,
    "gridPos": {
     "x": 0,
-    "y": 68,
+    "y": 75,
     "w": 16,
     "h": 8
    },
@@ -1405,10 +1481,10 @@
   {
    "type": "timeseries",
    "title": "추적 수신·거절(5분)",
-   "id": 28,
+   "id": 29,
    "gridPos": {
     "x": 16,
-    "y": 68,
+    "y": 75,
     "w": 8,
     "h": 8
    },
@@ -1467,11 +1543,11 @@
   {
    "type": "row",
    "title": "원본 로그",
-   "id": 29,
+   "id": 30,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 76,
+    "y": 83,
     "w": 24,
     "h": 1
    },
@@ -1480,10 +1556,10 @@
   {
    "type": "logs",
    "title": "오류·경고 로그",
-   "id": 30,
+   "id": 31,
    "gridPos": {
     "x": 0,
-    "y": 77,
+    "y": 84,
     "w": 24,
     "h": 12
    },
@@ -1498,7 +1574,7 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "{service=\"be\", host=~\"$host\", level=~\"warn|error\"} | json message=\"message\", rid=\"requestId\" | line_format `{{.level}} {{.message}} 요청 {{.rid}}`"
+     "expr": "{service=~\"be|be-standby\", host=~\"$host\", level=~\"warn|error\"} | json message=\"message\", rid=\"requestId\" | line_format `{{.level}} {{.message}} 요청 {{.rid}}`"
     }
    ],
    "fieldConfig": {
