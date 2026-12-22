@@ -23,7 +23,6 @@ UNTIL_FILE = pathlib.Path("/srv/ject/demo-watch-until")    # 테스트가 끝나
 CURSOR_FILE = pathlib.Path("/srv/ject/demo-watch-cursor")  # 마지막으로 읽은 시각(ns). 다시 켜지면 여기부터 읽는다
 MAX_CATCH_UP = 50 * 60  # Loki는 한 흐름에서 1시간 넘게 지난 기록을 거절한다. 더 오래 꺼져 있었으면 --replay로 채운다
 POLL, OVERLAP, LIMIT = 15, 120, 5000
-RAGE_TAPS, RAGE_SECONDS = 4, 3  # 같은 사람이 같은 버튼을 이만큼 이어 누르면 반응이 없는 것으로 본다
 BUSY_PER_MIN = 900
 DOCS = pathlib.Path("/srv/ject/billit-docs")  # 공개 저장소 JECT-Study/Billit-5th-Docs. 켤 때마다 최신으로 받는다
 API_SPECS = [("receipt-recognitions|expense", "expense"), ("settlement", "settlement"), ("exchange-rate", "exchange-rate"),
@@ -192,21 +191,6 @@ def classify_be(d):
     return None  # 하이버네이트 ERROR 등 event 없는 줄은 5xx 응답으로 잡힌다
 
 
-def classify_app(d, taps):
-    """앱이 보낸 이용 기록. 서버에는 요청이 오지 않는 문제를 여기서 찾는다."""
-    if d.get("type") == "ERROR":
-        return f"app{d.get('name')}", "red", "앱 오류", "앱 안에서 오류가 났습니다. 화면이 비었거나 멈췄을 수 있습니다."
-    if d.get("type") != "TAP":
-        return None
-    at = datetime.datetime.fromisoformat(d["occurred_at"].replace("Z", "+00:00")).timestamp()
-    recent = taps[(d.get("member_id"), d.get("screen"), d.get("name"))]
-    recent.append(at)
-    if len(recent) == recent.maxlen and 0 <= at - recent[0] <= RAGE_SECONDS:
-        recent.clear()
-        return f"rage{d.get('screen')}{d.get('name')}", "yellow", "같은 버튼을 반복해서 누름", "버튼이 반응하지 않거나 화면이 느린 것으로 보입니다."
-    return None
-
-
 def fetch_lines(selector, start_ns, end_ns, limit):
     q = urllib.parse.urlencode({"query": selector, "start": start_ns, "end": end_ns, "limit": limit, "direction": "backward"})
     with urllib.request.urlopen(f"{LOKI}/query_range?{q}", timeout=10) as r:
@@ -232,15 +216,6 @@ def evidence(now_ns, d):
                 m = re.match(r"\s+at (com\.ject\.\S+)", frame) or re.match(r"(?:Caused by: )?([\w.$]+(?:Exception|Error))\b", frame)
                 if m and len(out) < 60:
                     out.append("  " + m[1])
-    member = str(d.get("member_id") or "")
-    if d.get("event") == "app_event" and member.isdigit():
-        out.append("같은 사람이 직전 2분 동안 누른 버튼, 본 화면과 보낸 요청:")
-        for line in fetch_lines(f'{{container=~"ject-dev-be-1|ject-dev-be-standby-1"}} |~ `"member_id":"?{member}"?[,}}]`', now_ns - 2 * minute, now_ns + 1, 40):
-            b = json.loads(line)
-            if b.get("event") == "app_event":
-                out.append(f"  앱 {b.get('type')} {b.get('screen')} {b.get('name', '')} {b.get('elapsed_ms')}ms")
-            elif b.get("event") == "http_request" and "/app-events" not in b.get("message", ""):
-                out.append(f"  서버 {b['message'][:200]}")
     trip = re.match(r"/api/v1/trips/\d+", d.get("path", ""))
     if trip:
         out.append("같은 여행의 직전 5분 요청(여러 사람이 섞일 수 있음):")
@@ -350,7 +325,6 @@ class Watcher:
         self.send, self.sent, self.held = send, {}, collections.Counter()
         self.total, self.apps, self.minute = 0, collections.Counter(), collections.Counter()
         self.seen, self.actions = {}, []
-        self.taps = collections.defaultdict(lambda: collections.deque(maxlen=RAGE_TAPS))
         self.server = {}  # 요청 번호 → 서버 완료 로그(오류 코드, 회원 번호). 게이트웨이 로그보다 먼저 남는다
 
     def feed(self, ts, container, line):
@@ -377,14 +351,10 @@ class Watcher:
         if gateway and (done := activity(d)):
             _, code, member = self.server.get(d.get("request_id"), (0, None, None))
             self.actions.append((ts, {"member": str(member or "-"), **done, "code": code or "-"}))
-        app = d.get("event") == "app_event"
-        hit = classify_gateway(d) if gateway else classify_app(d, self.taps) if app else classify_be(d)
+        hit = classify_gateway(d) if gateway else classify_be(d)
         if hit:
             if gateway:
                 detail = f"`{d['method']} {d['path'][:120]}` → {d['status']} · 요청 번호 `{d.get('request_id', '')}`"
-            elif app:
-                detail = f"화면 {d.get('screen')} · {d.get('name')} · 회원 {d.get('member_id')}"
-                d = {**d, "ua": d.get("user_agent")}
             else:
                 detail = f"`{d['message'][:200]}` · 요청 번호 `{d.get('requestId', '없음')}`".replace("\n", " ")
             self.alert(now, *hit, detail, ts, d)
@@ -473,11 +443,6 @@ def selftest():
     assert (done["device"], done["trip"], done["action"], done["result"]) == ("iPhone (iOS 26)", "7", "게스트 추가", "게스트 추가 실패")
     assert device("Billit/1 CFNetwork/1498 Darwin/23.6.0") == "iPhone (iOS 17)" and device("Billit/1 CFNetwork/3896 Darwin/27.0.0") == "iPhone (iOS 27)" and device("okhttp/4.9.3") == "Android"
     assert device("Billit/1.0.0+ab12cd34 (Android 16; SM-S921N)") == "SM-S921N (Android 16) 앱 1.0.0+ab12cd34"
-    tap = lambda ms, member="1", **k: classify_app({"type": "TAP", "screen": "/trips", "name": "A:저장", "member_id": member,
-                                                    "occurred_at": f"2026-12-22T05:00:{ms / 1000:06.3f}Z", **k}, w.taps)
-    assert [tap(ms) is None for ms in (0, 500, 1000, 1500)] == [True, True, True, False]
-    assert all(tap(ms, "2") is None for ms in (0, 2000, 4000, 6000))  # 천천히 누른 것은 정상이다
-    assert tap(0, type="ERROR", name="TypeError")[1] == "red" and tap(0, type="SCREEN") is None
     sent = []
     r = Reporter(to_discord=False)
     r.report = lambda a, use_ai, notify: sent.append((a["level"], use_ai, notify))
