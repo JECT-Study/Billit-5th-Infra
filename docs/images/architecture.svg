@@ -89,8 +89,8 @@
 <text x="980.0" y="780.5" font-size="15" fill="#0f172a" text-anchor="middle" font-weight="700">Alloy</text>
 <text x="980.0" y="800.5" font-size="14" fill="#475569" text-anchor="middle">수집</text>
 <rect x="1044" y="752" width="100" height="66" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
-<text x="1094.0" y="780.5" font-size="15" fill="#0f172a" text-anchor="middle" font-weight="700">경보 중계</text>
-<text x="1094.0" y="800.5" font-size="14" fill="#475569" text-anchor="middle">alert-relay</text>
+<text x="1094.0" y="780.5" font-size="15" fill="#0f172a" text-anchor="middle" font-weight="700">경보 전송</text>
+<text x="1094.0" y="800.5" font-size="14" fill="#475569" text-anchor="middle">메일만 relay</text>
 <path d="M938 785 L916 785" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <rect x="34" y="946" width="350" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="209.0" y="984.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">외부 API</text>
