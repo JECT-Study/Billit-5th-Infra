@@ -61,7 +61,7 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 | `ject-prod-data` | 사설 `10.20.2.0/24` | 운영 PostgreSQL, Redis, 백업 타이머 | 5432, 6379(운영 앱 서버만) |
 | `ject-dev` | 사설 `10.20.3.0/24` | 개발 BE·FE·DB·Redis, 관측 도구, release 시험 환경 | 8080(운영 앱 서버만), 9090·3100(운영 서버 2대만) |
 
-세 서버 모두 1 OCPU, 메모리 6GB, 부트 볼륨 50GB입니다. 서버마다 수집 agent(`ject-agent`: Alloy, Node Exporter)가 함께 돕니다.
+세 서버 모두 1 OCPU, 메모리 6GB, 부트 볼륨 50GB입니다. `ject-dev`는 접속할 때 쓰는 이름이고, OCI와 서버 안의 이름은 `ject-dev-obs`입니다. 서버마다 수집 agent(`ject-agent`: Alloy, Node Exporter)가 함께 돕니다.
 
 ### 네트워크
 
@@ -93,7 +93,7 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 
 | 버킷 | 내용 | 특징 |
 | --- | --- | --- |
-| `ject-db-backups` | 운영 DB 백업 | 운영 데이터 서버는 올리기와 읽기, 운영 앱 서버는 WAL 올리기만 |
+| `ject-db-backups` | 운영 DB 백업 | 운영 데이터 서버는 올리기와 읽기, 운영 앱 서버는 WAL 올리기만 가능, 7일 뒤 자동 삭제 |
 | `ject-access-logs` | 운영 서버 접속 기록 | 서버는 새 파일 생성만 가능, 365일 뒤 자동 삭제 |
 | `ject-prod-uploads`, `ject-dev-uploads` | 앱 업로드 파일 | 환경별 전용 계정 |
 | `ject-tfstate` | OpenTofu state 사본 | versioning |
@@ -299,7 +299,7 @@ flowchart TB
 - **보관:** 7일이 지나면 버킷의 lifecycle policy가 지웁니다. 서버에는 백업을 지우거나 덮어쓸 권한이 없어, 서버가 침해돼도 지난 백업은 남습니다. PITR로 되돌릴 수 있는 범위는 가장 오래된 전체 복사본부터라 약 6일입니다.
 - **Restore test:** 백업 파일이 있다는 것과 복원된다는 것은 다릅니다. 매주 dump를 실제로 복원해 역할, 권한, 데이터를 확인하고, 표식 두 개를 쓴 뒤 그 사이 시각으로 되돌려 PITR도 확인합니다.
 - **복원 도구의 안전장치:** 지금 DB를 지우지 않고 이름만 바꿔 둡니다. 복원 중 PostgreSQL이 죽어도 원래 DB로 돌아갑니다.
-- **탈퇴 회원:** 복원하면 백업 뒤에 탈퇴한 회원의 정보가 되살아납니다. 복원 도구가 그 회원 ID와 복원 시각을 알려 주고, BE가 켜질 때 다시 탈퇴 처리합니다.
+- **탈퇴 회원:** 복원하면 백업 뒤에 탈퇴한 회원의 정보가 되살아납니다. 복원 도구가 출력한 회원 ID와 복원 시각을 BE 설정에 넣으면, BE가 켜질 때 그 회원들을 다시 탈퇴 처리합니다.
 
 dump가 실패하거나 WAL 전송이 5분 넘게 끊기면 경보가 옵니다. dump가 2시간 30분 동안 성공하지 못하거나 WAL 백업이 완전히 끊기면 긴급 경보가 옵니다.
 
@@ -475,6 +475,7 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 - **관측 도구가 개발 서버에 있습니다.** 개발 서버가 멈추면 그동안의 운영 metrics와 logs가 비고, `ject-obs-watch`와 OCI 알람만 남습니다.
 - **백업이 한 리전에만 있습니다.** 리전 전체 장애에 대비한 사본은 없습니다.
 - **CI가 오래 쓰는 OCI API key로 인증합니다.** 권한은 자기 서버의 Bastion 세션으로 제한했습니다. 요즘은 실행할 때마다 짧은 토큰을 받는 OIDC를 많이 씁니다.
+- **복원 뒤 재탈퇴 설정은 BE 버전을 확인하고 넣어야 합니다.** 복원 시각이 붙은 값을 읽지 못하는 BE는 켜지지 않습니다. 확인할 버전은 [백업과 복구](infra/BACKUP.md)에 있습니다.
 - **이미지의 취약점을 자동으로 검사하지 않습니다.**
 - **운영 첫 배포가 남았습니다.** 배포한 뒤 운영에서 zero-downtime 교체를 확인하고, 실제 데이터로 복구 시간을 다시 잽니다.
 
@@ -484,6 +485,7 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 | --- | --- |
 | `infra/oci/` | OpenTofu: 네트워크, 서버, 버킷, 권한, 알람 |
 | `infra/cloud-init/` | 서버 첫 부팅 설정 |
+| `infra/access/` | 서버와 DB 접속 안내, 접속 도구 |
 | `infra/scripts/` | 서버 설치, 배포, 백업·복원, 인증서, 계정, 감시 |
 | `infra/compose/` | 역할별 Docker Compose |
 | `infra/nginx/` | Nginx 공통 설정 |
@@ -491,7 +493,7 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 | `infra/observability/` | Alloy, Prometheus, Loki, Tempo, Grafana, 경보 |
 | `infra/smoke-app/` | 배포 경로 확인용 앱 |
 | `infra/tests/` | 단위 시험과 통합 시험 |
-| `.github/workflows/` | 재사용 빌드·배포 워크플로 |
+| `.github/workflows/` | 재사용 빌드·배포 워크플로, 이 저장소의 검사 |
 | `infra/github-workflows/` | 워크플로 사본과 앱 저장소 호출 예시 |
 | `docs/images/` | 이 문서의 그림 |
 
