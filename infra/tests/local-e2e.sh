@@ -83,7 +83,8 @@ echo "$OUT" | tail -n 3
 check "사고 전 행 수로 복구" bash -c "[ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d ject -Atqc 'select count(*) from trip') = 123 ]"
 check "DB 소유자와 권한 유지" [ "$(Q postgres "SELECT datdba::regrole || datacl::text FROM pg_database WHERE datname='ject'")" = "$ACL" ]
 check "앱 역할로 다시 쓰기" docker run --rm --network host -e PGPASSWORD="$APP_PW" postgres:17.11-bookworm psql -h "$HOST_IP" -U ject_app -d ject -v ON_ERROR_STOP=1 -c "UPDATE trip SET name=name"
-check "백업 뒤 탈퇴한 회원만 출력" bash -c "echo '$OUT' | grep -q '다시 탈퇴 처리해야 함): 2$'"
+check "백업 뒤 탈퇴한 회원만 출력" bash -c "echo '$OUT' | grep -qx 'REWITHDRAW_MEMBER_IDS=2'"
+check "복원을 마친 시각 출력" bash -c "echo '$OUT' | grep -qE '^REWITHDRAW_RESTORED_AT=[0-9T:-]+Z$'"
 check "이전 DB 보존" bash -c "[ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d postgres -Atqc \"select count(*) from pg_database where datname like 'ject_before_%'\") = 1 ]"
 # 격리 검증은 통과하지만 운영에는 없는 역할이 소유한 테이블이면 이름을 바꾼 뒤에 실패한다. 원래 DB로 돌아와야 한다.
 Q ject "CREATE ROLE e2e_gone; CREATE TABLE gone(id int); ALTER TABLE gone OWNER TO e2e_gone"

@@ -219,6 +219,11 @@ loki.process "mask" {
     expression = "client: ([0-9A-Fa-f.:]+)"
     replace    = "[REDACTED_IP]"
   }
+  // 팀 Grafana 로그인 접근 로그(render-nginx.sh의 grafana_login 형식)만 접속 IP를 담는다.
+  stage.replace {
+    expression = "\"client_ip\":\"([0-9A-Fa-f.:]+)\""
+    replace    = "[REDACTED_IP]"
+  }
   stage.replace {
     expression = "(?:request|referrer): \"[^\"?]*(\\?[^\" ]*)"
     replace    = "?[REDACTED]"

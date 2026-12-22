@@ -36,13 +36,13 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | `github-workflows/` | 공통 빌드·배포 워크플로 사본과 앱 호출 예시. 연결 방법은 `github-workflows/README.md` |
 | `access/` | 팀원 계정·접속 방법(Tailscale, 비상용 Bastion 스크립트) |
 | `INCIDENT-RUNBOOK.md` | 개인정보 유출 사고 때의 증거 보존, 접근 차단(계정 잠금·세션 일괄 종료·키 교체·롤백)과 영향 범위 확인 |
-| `tests/` | 로컬 통합 시험(`local-e2e.sh` 배포·백업, `local-obs-e2e.sh` 모니터링·Swagger·Redis 정책)과 OCI CLI 대역 |
+| `tests/` | 로컬 통합 시험(`local-e2e.sh` 배포·백업, `local-wal-e2e.sh` WAL·시점 복구, `local-obs-e2e.sh` 모니터링·Swagger·Redis 정책)과 OCI CLI 대역 |
 
 ## 서버 배치
 
 | VM(OCI 이름) | 접속 이름(Tailscale) | 서브넷 | 실행(Compose 프로젝트) | 외부에서 열린 포트 |
 | --- | --- | --- | --- | --- |
-| `ject-prod-app` | `ject-prod-app` | 공개(예약 공인 IP) | `ject-edge`(Nginx·Certbot), `ject-prod`(be, fe) | 80, 443 |
+| `ject-prod-app` | `ject-prod-app` | 공개(예약 공인 IP) | `ject-edge`(Nginx·Certbot), `ject-prod`(be, fe), `ject-prod-wal`(WAL 수신), WAL 업로드 타이머 | 80, 443 |
 | `ject-prod-data` | `ject-prod-data` | 사설 | `ject-prod-data`(PostgreSQL, Redis), 백업 타이머 | 없음. 5432·6379는 운영 앱 NSG에서만 |
 | `ject-dev-obs` | `ject-dev` | 사설 | `ject-dev-gateway`(Nginx :8080), `ject-dev`(be, fe), `ject-dev-data`, `ject-obs`(모니터링), `ject-release`(필요할 때만) | 없음. 8080은 운영 앱 NSG에서만 |
 
@@ -132,6 +132,7 @@ sudo ject-release reset                   # 끄고 release 데이터를 지운�
 ```sh
 colima start --cpu 2 --memory 3
 colima ssh -- sudo bash "$PWD/infra/tests/local-e2e.sh"
+colima ssh -- sudo bash "$PWD/infra/tests/local-wal-e2e.sh"
 ```
 OCI 대신 `tests/fake-oci.py`를 쓰므로, 실제 버킷·인스턴스 주체 권한은 서버에서 따로 검증한다.
 모니터링: `colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"`(중계기는 DRY_RUN — 실제 OCI 발행은 서버에서 확인).

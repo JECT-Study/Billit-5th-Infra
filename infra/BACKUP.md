@@ -76,14 +76,17 @@ Redis에는 서비스 데이터가 없어 백업하지 않는다.
    sudo ject-pg-restore <run_id> --confirm                                               # 매시 백업
    ```
 
-4. 출력된 「백업 뒤 탈퇴한 회원 ID」가 있으면 운영 앱 VM의 `/srv/ject/secrets/prod-be-auth.env`에 쉼표로 이어 적는다. 복원으로 되살아난 개인정보다. 앱은 켜질 때 이 회원들을 다시 탈퇴 처리하고, 실패하면 켜지지 않는다. 「없음」이면 건너뛴다.
+4. 백업 뒤 탈퇴한 회원이 있으면 출력된 두 줄을 운영 앱 VM의 `/srv/ject/secrets/prod-be-auth.env`에 그대로 넣는다. 복원으로 되살아난 개인정보다. 앱은 켜질 때 이 회원들을 다시 탈퇴 처리하고, 실패하면 켜지지 않는다. 「없음」이면 건너뛴다.
 
    ```properties
    REWITHDRAW_MEMBER_IDS=12,34
+   REWITHDRAW_RESTORED_AT=2026-12-22T05:28:16Z
    ```
 
+   복원한 DB는 회원 ID를 다시 발급하므로, 백업 뒤에 가입하고 탈퇴한 회원의 ID를 새 회원이 받을 수 있다. 앱은 `REWITHDRAW_RESTORED_AT`(복원을 마친 시각) 뒤에 가입한 회원을 건너뛴다. 회원 ID만 있고 시각이 없으면 켜지지 않는다. 이 검사는 서버 이슈 #332를 반영한 버전부터 있으므로, 그보다 오래된 버전으로 복구할 때는 앱이 켜진 것을 확인한 즉시 두 줄을 지우고 같은 이미지를 다시 배포한다.
+
    이 값을 모르는 옛 앱 버전은 아무 일도 하지 않는다. 앱 로그에 회원마다 `event=member_withdrawn`이 남았는지 확인한다. `event=restored_member_withdrawal_skipped`가 남은 회원은 복원한 DB에서 상태를 본다. 행이 없거나 `WITHDRAWN`이면 끝이다. `PENDING`(가입 중)이면 소셜 계정 식별값이 남아 있으므로, 앱 DB에서 `SELECT delete_expired_pending_members(INTERVAL '1 hour');`로 지운다. 이 함수는 마지막 가입 시도가 1시간 넘게 지난 가입 중 회원을 모두 지운다.
-5. 앱을 켜고 `https://billit.kr/readyz`와 로그인, 여행 목록, 지출 조회를 확인한다. `docker start`는 바뀐 환경 파일을 읽지 않으므로 같은 이미지를 다시 배포한다. 확인이 끝나면 4번에서 적은 줄을 지운다.
+5. 앱을 켜고 `https://billit.kr/readyz`와 로그인, 여행 목록, 지출 조회를 확인한다. `docker start`는 바뀐 환경 파일을 읽지 않으므로 같은 이미지를 다시 배포한다. 확인이 끝나면 4번에서 넣은 두 줄을 지운다.
 
    ```bash
    sudo ject-deploy status prod          # 지금 이미지 확인

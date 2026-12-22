@@ -93,5 +93,13 @@ SINCE="${RUN_ID:0:4}-${RUN_ID:4:2}-${RUN_ID:6:2} ${RUN_ID:9:2}:${RUN_ID:11:2}:${
 AS_OF="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("as_of", ""))' "$D/MANIFEST.json")"
 [ -z "$AS_OF" ] || SINCE="$(date -u -d "@$AS_OF" '+%F %T+00')"
 if [ "$(psqlq "$OLD_DB" "SELECT to_regclass('public.member') IS NOT NULL")" = t ]; then
-  echo "백업 뒤 탈퇴한 회원 ID(다시 탈퇴 처리해야 함): $(psqlq "$OLD_DB" "SELECT coalesce(string_agg(id::text, ',' ORDER BY id), '없음') FROM public.member WHERE withdrawn_at >= '$SINCE'")"
+  IDS="$(psqlq "$OLD_DB" "SELECT string_agg(id::text, ',' ORDER BY id) FROM public.member WHERE withdrawn_at >= '$SINCE'")"
+  if [ -n "$IDS" ]; then
+    # 복원한 DB는 회원 ID를 다시 발급한다. 앱은 이 시각 뒤에 가입한 회원을 건너뛴다.
+    echo "백업 뒤 탈퇴한 회원이 있다. 아래 두 줄을 운영 앱 VM의 prod-be-auth.env에 넣어 다시 탈퇴 처리한다:"
+    echo "REWITHDRAW_MEMBER_IDS=$IDS"
+    echo "REWITHDRAW_RESTORED_AT=$(date -u +%FT%TZ)"
+  else
+    echo "백업 뒤 탈퇴한 회원: 없음"
+  fi
 fi

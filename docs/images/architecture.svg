@@ -52,9 +52,12 @@
 <rect x="446" y="556" width="286" height="64" rx="8" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="589.0" y="584.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Redis 7.4.11</text>
 <text x="589.0" y="604.0" font-size="14" fill="#475569" text-anchor="middle">캐시, 6379</text>
+<rect x="76" y="654" width="290" height="64" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+<text x="221.0" y="682.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">WAL 수신</text>
+<text x="221.0" y="702.0" font-size="14" fill="#475569" text-anchor="middle">실시간 저장 · 1분마다 업로드</text>
 <rect x="446" y="654" width="286" height="64" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
-<text x="589.0" y="682.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">백업 · 복원 시험</text>
-<text x="589.0" y="702.0" font-size="14" fill="#475569" text-anchor="middle">매시 5분 · 매주 일요일</text>
+<text x="589.0" y="682.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">백업 · 복구 시험</text>
+<text x="589.0" y="702.0" font-size="14" fill="#475569" text-anchor="middle">매시 dump · 매일 전체 복사본</text>
 <rect x="446" y="752" width="286" height="66" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
 <text x="589.0" y="781.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Alloy · Node Exporter</text>
 <text x="589.0" y="801.0" font-size="14" fill="#475569" text-anchor="middle">Metrics, Logs 수집</text>
@@ -75,7 +78,7 @@
 <text x="896.0" y="603.0" font-size="14" fill="#475569" text-anchor="middle">조회 전용 경로</text>
 <rect x="988" y="556" width="156" height="62" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
 <text x="1066.0" y="583.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">관리자 Grafana</text>
-<text x="1066.0" y="603.0" font-size="14" fill="#475569" text-anchor="middle">경보 규칙 41개</text>
+<text x="1066.0" y="603.0" font-size="14" fill="#475569" text-anchor="middle">경보 규칙 48개</text>
 <rect x="818" y="646" width="326" height="62" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
 <text x="981.0" y="673.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Prometheus · Loki · Tempo</text>
 <text x="981.0" y="693.0" font-size="14" fill="#475569" text-anchor="middle">Metrics · Logs · Traces</text>
@@ -120,7 +123,7 @@
 <path d="M974 435 L988 435" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-req)"/>
 <path d="M76 484 L54 484 L54 946" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-req)"/>
 <path d="M221 818 L221 866 L867 866 L867 818" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
-<text x="405" y="859" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">Metrics · Logs 전송</text>
+<text x="515" y="859" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">Metrics · Logs 전송</text>
 <path d="M589 818 L589 866" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round"/>
 <path d="M867 752 L867 708" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <path d="M896 646 L896 618" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
@@ -128,6 +131,10 @@
 <path d="M1144 587 L1157 587 L1157 730 L1094 730 L1094 752" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-alert)"/>
 <path d="M1094 818 L1094 946" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-alert)"/>
 <text x="1104" y="925" font-size="14" font-weight="600" fill="#dc2626" text-anchor="start" stroke="#fff" stroke-width="5" paint-order="stroke">경보</text>
+<path d="M446 686 L366 686" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-bak)"/>
+<text x="404" y="678" font-size="14" font-weight="600" fill="#b45309" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">WAL</text>
+<path d="M366 706 L374 706 L374 910 L480 910 L480 946" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-bak)"/>
+<text x="430" y="928" font-size="14" font-weight="600" fill="#b45309" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">WAL</text>
 <path d="M732 686 L742 686 L742 946" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-bak)"/>
 <text x="732" y="925" font-size="14" font-weight="600" fill="#b45309" text-anchor="end" stroke="#fff" stroke-width="5" paint-order="stroke">백업</text>
 <line x1="34" y1="1058" x2="64" y2="1058" stroke="#2563eb" stroke-width="3"/>
