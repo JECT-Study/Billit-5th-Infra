@@ -865,6 +865,31 @@ def issues():
                          {"type": "regex", "options": {"pattern": "(.*)", "result": {"text": "$1", "color": ORANGE, "index": 2}}}]),
            {"matcher": {"id": "byName", "options": "걸린 시간"}, "properties": [{"id": "unit", "value": "suffix:초"}, {"id": "decimals", "value": 1}]}],
           desc="만들기·수정·삭제·로그인만 적고 화면 조회는 뺍니다. 최근 30일을 보여 줍니다.")
+    b.row("버튼과 화면 (테스트용 앱, 이용 분석에 동의한 사람)")
+    event = ('{service=~"be|be-standby", env="dev"} |= "app_event" | json type="type", screen="screen", name="name", member="member_id", '
+             'ua="user_agent", elapsed="elapsed_ms" | __error__="" | type="%s"')
+
+    def counts(title, expr, columns, w, value="횟수", unit="short", h=11, desc=None):
+        b.panel("table", title, [q(expr, instant=True, range=False, queryType="instant")], w=w, h=h, ds=LOKI, desc=desc, unit=unit, decimals=0,
+                options={"showHeader": True, "cellHeight": "sm", "sortBy": [{"displayName": value, "desc": True}]},
+                transformations=[
+                    {"id": "labelsToFields", "options": {"mode": "columns"}},
+                    {"id": "merge", "options": {}},
+                    {"id": "organize", "options": {"indexByName": {k: i for i, k in enumerate(columns)},
+                                                   "renameByName": {**columns, "Value #A": value, "Value": value}, "excludeByName": {"Time": True}}}])
+
+    counts("버튼별 누른 횟수", f'sum by(name, screen) (count_over_time({event % "TAP"} [$__range]))', {"name": "버튼", "screen": "화면"}, 12)
+    counts("누가 어떤 버튼을 눌렀나", f'sum by(member, name) (count_over_time({event % "TAP"} [$__range]))', {"member": "회원", "name": "버튼"}, 12)
+    counts("화면에 머문 시간(중앙값)", f'quantile_over_time(0.5, {event % "SCREEN"} | unwrap elapsed [$__range]) by (screen)',
+           {"screen": "화면"}, 12, value="머문 시간", unit="ms", desc="화면이 열린 뒤 다른 화면으로 가거나 앱을 내릴 때까지의 시간입니다.")
+    counts("화면이 열리고 버튼을 누르기까지(중앙값)", f'quantile_over_time(0.5, {event % "TAP"} | unwrap elapsed [$__range]) by (screen, name)',
+           {"name": "버튼", "screen": "화면"}, 12, value="걸린 시간", unit="ms")
+    counts("앱 안에서 난 오류", f'sum by(name, screen, member, ua) (count_over_time({event % "ERROR"} [$__range]))',
+           {"name": "오류", "screen": "화면", "member": "회원", "ua": "기기"}, 24, h=9, desc="오류 분석에 동의한 사람만 나옵니다. 앱이 통째로 꺼진 경우는 빠질 수 있습니다.")
+    b.panel("logs", "시간순 기록", [q('{service=~"be|be-standby", env="dev"} |= "app_event" | json type="type", screen="screen", name="name", member="member_id", elapsed="elapsed_ms", at="occurred_at" '
+                                 '| __error__="" | line_format `{{.at}} 회원 {{.member}} {{.type}} {{.screen}} {{.name}} ({{.elapsed}}ms)`')],
+            w=24, h=12, ds=LOKI, options={"showTime": False, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
+                                          "prettifyLogMessage": False, "dedupStrategy": "none"})
     b.row("자세한 분석과 원본 로그 (펼쳐 보기)", collapsed=True)
     opts = {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
             "prettifyLogMessage": False, "dedupStrategy": "none"}

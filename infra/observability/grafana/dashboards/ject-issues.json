@@ -751,12 +751,441 @@
   },
   {
    "type": "row",
-   "title": "자세한 분석과 원본 로그 (펼쳐 보기)",
+   "title": "버튼과 화면 (테스트용 앱, 이용 분석에 동의한 사람)",
    "id": 9,
-   "collapsed": true,
+   "collapsed": false,
    "gridPos": {
     "x": 0,
     "y": 38,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "table",
+   "title": "버튼별 누른 횟수",
+   "id": 10,
+   "gridPos": {
+    "x": 0,
+    "y": 39,
+    "w": 12,
+    "h": 11
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by(name, screen) (count_over_time({service=~\"be|be-standby\", env=\"dev\"} |= \"app_event\" | json type=\"type\", screen=\"screen\", name=\"name\", member=\"member_id\", ua=\"user_agent\", elapsed=\"elapsed_ms\" | __error__=\"\" | type=\"TAP\" [$__range]))",
+     "instant": true,
+     "range": false,
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "횟수",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {
+      "mode": "columns"
+     }
+    },
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "name": 0,
+       "screen": 1
+      },
+      "renameByName": {
+       "name": "버튼",
+       "screen": "화면",
+       "Value #A": "횟수",
+       "Value": "횟수"
+      },
+      "excludeByName": {
+       "Time": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "type": "table",
+   "title": "누가 어떤 버튼을 눌렀나",
+   "id": 11,
+   "gridPos": {
+    "x": 12,
+    "y": 39,
+    "w": 12,
+    "h": 11
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by(member, name) (count_over_time({service=~\"be|be-standby\", env=\"dev\"} |= \"app_event\" | json type=\"type\", screen=\"screen\", name=\"name\", member=\"member_id\", ua=\"user_agent\", elapsed=\"elapsed_ms\" | __error__=\"\" | type=\"TAP\" [$__range]))",
+     "instant": true,
+     "range": false,
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "횟수",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {
+      "mode": "columns"
+     }
+    },
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "member": 0,
+       "name": 1
+      },
+      "renameByName": {
+       "member": "회원",
+       "name": "버튼",
+       "Value #A": "횟수",
+       "Value": "횟수"
+      },
+      "excludeByName": {
+       "Time": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "type": "table",
+   "title": "화면에 머문 시간(중앙값)",
+   "id": 12,
+   "gridPos": {
+    "x": 0,
+    "y": 50,
+    "w": 12,
+    "h": 11
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "quantile_over_time(0.5, {service=~\"be|be-standby\", env=\"dev\"} |= \"app_event\" | json type=\"type\", screen=\"screen\", name=\"name\", member=\"member_id\", ua=\"user_agent\", elapsed=\"elapsed_ms\" | __error__=\"\" | type=\"SCREEN\" | unwrap elapsed [$__range]) by (screen)",
+     "instant": true,
+     "range": false,
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "머문 시간",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {
+      "mode": "columns"
+     }
+    },
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "screen": 0
+      },
+      "renameByName": {
+       "screen": "화면",
+       "Value #A": "머문 시간",
+       "Value": "머문 시간"
+      },
+      "excludeByName": {
+       "Time": true
+      }
+     }
+    }
+   ],
+   "description": "화면이 열린 뒤 다른 화면으로 가거나 앱을 내릴 때까지의 시간입니다."
+  },
+  {
+   "type": "table",
+   "title": "화면이 열리고 버튼을 누르기까지(중앙값)",
+   "id": 13,
+   "gridPos": {
+    "x": 12,
+    "y": 50,
+    "w": 12,
+    "h": 11
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "quantile_over_time(0.5, {service=~\"be|be-standby\", env=\"dev\"} |= \"app_event\" | json type=\"type\", screen=\"screen\", name=\"name\", member=\"member_id\", ua=\"user_agent\", elapsed=\"elapsed_ms\" | __error__=\"\" | type=\"TAP\" | unwrap elapsed [$__range]) by (screen, name)",
+     "instant": true,
+     "range": false,
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "걸린 시간",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {
+      "mode": "columns"
+     }
+    },
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "name": 0,
+       "screen": 1
+      },
+      "renameByName": {
+       "name": "버튼",
+       "screen": "화면",
+       "Value #A": "걸린 시간",
+       "Value": "걸린 시간"
+      },
+      "excludeByName": {
+       "Time": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "type": "table",
+   "title": "앱 안에서 난 오류",
+   "id": 14,
+   "gridPos": {
+    "x": 0,
+    "y": 61,
+    "w": 24,
+    "h": 9
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by(name, screen, member, ua) (count_over_time({service=~\"be|be-standby\", env=\"dev\"} |= \"app_event\" | json type=\"type\", screen=\"screen\", name=\"name\", member=\"member_id\", ua=\"user_agent\", elapsed=\"elapsed_ms\" | __error__=\"\" | type=\"ERROR\" [$__range]))",
+     "instant": true,
+     "range": false,
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "횟수",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {
+      "mode": "columns"
+     }
+    },
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "name": 0,
+       "screen": 1,
+       "member": 2,
+       "ua": 3
+      },
+      "renameByName": {
+       "name": "오류",
+       "screen": "화면",
+       "member": "회원",
+       "ua": "기기",
+       "Value #A": "횟수",
+       "Value": "횟수"
+      },
+      "excludeByName": {
+       "Time": true
+      }
+     }
+    }
+   ],
+   "description": "오류 분석에 동의한 사람만 나옵니다. 앱이 통째로 꺼진 경우는 빠질 수 있습니다."
+  },
+  {
+   "type": "logs",
+   "title": "시간순 기록",
+   "id": 15,
+   "gridPos": {
+    "x": 0,
+    "y": 70,
+    "w": 24,
+    "h": 12
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service=~\"be|be-standby\", env=\"dev\"} |= \"app_event\" | json type=\"type\", screen=\"screen\", name=\"name\", member=\"member_id\", elapsed=\"elapsed_ms\", at=\"occurred_at\" | __error__=\"\" | line_format `{{.at}} 회원 {{.member}} {{.type}} {{.screen}} {{.name}} ({{.elapsed}}ms)`"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showTime": false,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "prettifyLogMessage": false,
+    "dedupStrategy": "none"
+   }
+  },
+  {
+   "type": "row",
+   "title": "자세한 분석과 원본 로그 (펼쳐 보기)",
+   "id": 16,
+   "collapsed": true,
+   "gridPos": {
+    "x": 0,
+    "y": 82,
     "w": 24,
     "h": 1
    },
@@ -764,10 +1193,10 @@
     {
      "type": "logs",
      "title": "문제별 자세한 분석",
-     "id": 10,
+     "id": 17,
      "gridPos": {
       "x": 0,
-      "y": 39,
+      "y": 83,
       "w": 24,
       "h": 14
      },
@@ -802,10 +1231,10 @@
     {
      "type": "timeseries",
      "title": "실패한 요청",
-     "id": 11,
+     "id": 18,
      "gridPos": {
       "x": 0,
-      "y": 53,
+      "y": 97,
       "w": 24,
       "h": 7
      },
@@ -859,10 +1288,10 @@
     {
      "type": "logs",
      "title": "실패한 요청 목록",
-     "id": 12,
+     "id": 19,
      "gridPos": {
       "x": 0,
-      "y": 60,
+      "y": 104,
       "w": 24,
       "h": 10
      },
@@ -896,10 +1325,10 @@
     {
      "type": "logs",
      "title": "서버 경고·오류 기록",
-     "id": 13,
+     "id": 20,
      "gridPos": {
       "x": 0,
-      "y": 70,
+      "y": 114,
       "w": 24,
       "h": 10
      },
