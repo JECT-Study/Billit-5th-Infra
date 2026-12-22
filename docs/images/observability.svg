@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 876" width="1200" height="876" role="img" aria-labelledby="t d" font-family="'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif">
-<title id="t">관측 데이터 흐름</title><desc id="d">각 서버의 지표와 로그, BE의 추적이 개발 서버로 모이고 Grafana가 보여 주고 경보를 보낸다.</desc><defs>
+<title id="t">관측 데이터 흐름</title><desc id="d">각 서버의 metrics와 logs, BE의 traces가 개발 서버로 모이고 Grafana가 보여 주고 경보를 보낸다.</desc><defs>
 <marker id="m-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb"/></marker>
 <marker id="m-dep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7c3aed"/></marker>
 <marker id="m-obs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#059669"/></marker>
@@ -34,34 +34,34 @@
 <text x="174.0" y="459.0" font-size="14" fill="#475569" text-anchor="middle">모으고 민감 정보를 가림</text>
 <path d="M174 378 L174 412" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <rect x="32" y="520" width="284" height="76" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
-<text x="174.0" y="554.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">BE + OTel Java 에이전트</text>
-<text x="174.0" y="574.0" font-size="14" fill="#475569" text-anchor="middle">요청, SQL, Redis, 외부 호출 추적</text>
+<text x="174.0" y="554.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">BE + OTel Java agent</text>
+<text x="174.0" y="574.0" font-size="14" fill="#475569" text-anchor="middle">요청, SQL, Redis, 외부 호출 traces</text>
 <rect x="32" y="628" width="284" height="60" rx="8" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="174.0" y="654.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">공인 주소 시험</text>
 <text x="174.0" y="674.0" font-size="14" fill="#475569" text-anchor="middle">1분마다 HTTPS와 인증서 확인</text>
 <rect x="32" y="712" width="284" height="60" rx="8" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="174.0" y="738.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">OCI Compute 지표</text>
+<text x="174.0" y="738.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">OCI Compute metrics</text>
 <text x="174.0" y="758.0" font-size="14" fill="#475569" text-anchor="middle">VM 응답, 메모리</text>
 <rect x="402" y="180" width="194" height="120" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="499.0" y="216.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">obs-gateway</text>
 <text x="499.0" y="236.0" font-size="14" fill="#475569" text-anchor="middle">Nginx, 비밀번호 확인</text>
-<text x="499.0" y="256.0" font-size="14" fill="#475569" text-anchor="middle">9090 지표 쓰기</text>
-<text x="499.0" y="276.0" font-size="14" fill="#475569" text-anchor="middle">3100 로그 · 추적 쓰기</text>
+<text x="499.0" y="256.0" font-size="14" fill="#475569" text-anchor="middle">9090 Metrics 쓰기</text>
+<text x="499.0" y="276.0" font-size="14" fill="#475569" text-anchor="middle">3100 Logs · Traces 쓰기</text>
 <rect x="402" y="520" width="194" height="76" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
-<text x="499.0" y="544.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">OTel 수집기</text>
+<text x="499.0" y="544.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">OTel collector</text>
 <text x="499.0" y="564.0" font-size="14" fill="#475569" text-anchor="middle">Alloy</text>
 <text x="499.0" y="584.0" font-size="14" fill="#475569" text-anchor="middle">걸러내고 지움</text>
 <rect x="682" y="130" width="184" height="90" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="774.0" y="161.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Prometheus</text>
-<text x="774.0" y="181.0" font-size="14" fill="#475569" text-anchor="middle">지표 14일</text>
+<text x="774.0" y="181.0" font-size="14" fill="#475569" text-anchor="middle">Metrics 14일</text>
 <text x="774.0" y="201.0" font-size="14" fill="#475569" text-anchor="middle">최대 8GB</text>
 <rect x="682" y="290" width="184" height="90" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="774.0" y="321.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Loki</text>
-<text x="774.0" y="341.0" font-size="14" fill="#475569" text-anchor="middle">로그 7일</text>
+<text x="774.0" y="341.0" font-size="14" fill="#475569" text-anchor="middle">Logs 7일</text>
 <text x="774.0" y="361.0" font-size="14" fill="#475569" text-anchor="middle">활동 기록 90일</text>
 <rect x="682" y="513" width="184" height="90" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="774.0" y="544.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Tempo</text>
-<text x="774.0" y="564.0" font-size="14" fill="#475569" text-anchor="middle">추적 7일</text>
+<text x="774.0" y="564.0" font-size="14" fill="#475569" text-anchor="middle">Traces 7일</text>
 <text x="774.0" y="584.0" font-size="14" fill="#475569" text-anchor="middle">최대 1GiB</text>
 <rect x="952" y="120" width="192" height="104" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="1048.0" y="158.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">관리자 Grafana</text>
@@ -80,14 +80,14 @@
 <text x="1048.0" y="721.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Discord</text>
 <text x="1048.0" y="741.0" font-size="14" fill="#475569" text-anchor="middle">서버상태 채널</text>
 <path d="M300 443 L352 443 L352 240 L402 240" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
-<text x="359" y="228" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">지표 · 로그</text>
+<text x="359" y="228" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">Metrics · Logs</text>
 <path d="M596 215 L640 215 L640 175 L682 175" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <path d="M596 265 L640 265 L640 335 L682 335" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <path d="M316 558 L402 558" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <text x="377" y="548" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">OTLP</text>
 <path d="M596 558 L682 558" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <path d="M499 300 L499 520" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)" stroke-dasharray="6 5"/>
-<text x="499" y="410" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">운영 BE의 추적</text>
+<text x="499" y="410" font-size="14" font-weight="600" fill="#059669" text-anchor="middle" stroke="#fff" stroke-width="5" paint-order="stroke">운영 BE의 traces</text>
 <path d="M866 142 L952 142" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <path d="M866 320 L924 320 L924 172 L952 172" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>
 <path d="M866 558 L910 558 L910 202 L952 202" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#m-obs)"/>

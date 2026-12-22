@@ -14,15 +14,15 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 2. [서버와 네트워크](#2-서버와-네트워크)
 3. [요청이 지나가는 길](#3-요청이-지나가는-길)
 4. [CI/CD](#4-cicd)
-5. [무중단 배포](#5-무중단-배포)
+5. [Zero-downtime 배포](#5-zero-downtime-배포)
 6. [데이터베이스와 Redis](#6-데이터베이스와-redis)
 7. [백업과 복구](#7-백업과-복구)
-8. [관측: 지표, 로그, 추적](#8-관측-지표-로그-추적)
-9. [경보](#9-경보)
+8. [Observability: Metrics, Logs, Traces](#8-observability-metrics-logs-traces)
+9. [Alerting](#9-alerting)
 10. [보안과 접근 관리](#10-보안과-접근-관리)
 11. [release 시험 환경](#11-release-시험-환경)
 12. [검증](#12-검증)
-13. [한계와 다음 단계](#13-한계와-다음-단계)
+13. [일반적인 방식과 비교, 한계](#13-일반적인-방식과-비교-한계)
 14. [디렉터리와 문서](#14-디렉터리와-문서)
 
 ## 1. 한눈에 보기
@@ -30,25 +30,25 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 | 영역 | 사용한 것 | 방식 |
 | --- | --- | --- |
 | 클라우드 | OCI 춘천 리전, Ampere A1(ARM64), Ubuntu 24.04 | 1 OCPU, 6GB, 50GB 서버 3대 |
-| 인프라 코드 | OpenTofu(OCI provider 7.x), cloud-init, Bash | 네트워크, 서버, 버킷, 권한, 알람을 코드로 관리 |
+| IaC | OpenTofu(OCI provider 7.x), cloud-init, Bash | 네트워크, 서버, 버킷, 권한, 알람을 코드로 관리 |
 | 실행 | Docker Engine, Docker Compose | 역할별 Compose 프로젝트 |
-| 진입점 | Nginx 1.30.6, Let's Encrypt(Certbot 5.1.0) | TLS 종료, 경로 분배, 요청 제한 |
+| Reverse proxy | Nginx 1.30.6, Let's Encrypt(Certbot 5.1.0) | TLS termination, 경로별 routing, 요청 제한 |
 | 앱 | Spring Boot 4.1(Java 21), Next.js 16 | GHCR의 ARM64 이미지를 digest로 고정 |
-| CI/CD | GitHub Actions 재사용 워크플로, GHCR, OCI Bastion | 개발 자동 배포, 운영 수동 승격 |
-| 배포 | `ject-deploy`(Bash) | 예비 앱을 이용한 무중단 교체, 자동 복구, 롤백 |
+| CI/CD | GitHub Actions reusable workflow, GHCR, OCI Bastion | 개발 자동 배포, 운영 수동 승격 |
+| 배포 | `ject-deploy`(Bash) | standby를 이용한 rolling update, 자동 복구, rollback |
 | 데이터 | PostgreSQL 17, Redis 7.4 | 운영은 별도 서버의 사설 서브넷 |
-| 백업 | `pg_dump`, OCI Object Storage | 매시 백업, 매주 복원 시험, RPO 1시간 |
-| 지표 | Node Exporter 1.12.1, Micrometer, Alloy 1.20.1, Prometheus 3.13.4 | 각 서버가 밀어 넣는 방식(remote write) |
-| 로그 | Alloy, Loki 3.7.8 | 수집할 때 민감 정보를 가림 |
-| 추적 | OpenTelemetry Java 에이전트 2.33.1, Alloy, Tempo 3.1.1 | 앱 코드 수정 없이 계측 |
-| 화면, 경보 | Grafana 13.2.4, OCI Notifications, OCI Monitoring, Discord | 경보 규칙 41개, 이메일과 Discord |
+| 백업 | `pg_dump`, OCI Object Storage | 매시 백업, 매주 restore test, RPO 1시간 |
+| Metrics | Node Exporter 1.12.1, Micrometer, Alloy 1.20.1, Prometheus 3.13.4 | 각 서버가 보내는 push 방식(remote write) |
+| Logs | Alloy, Loki 3.7.8 | 수집할 때 민감 정보를 masking |
+| Traces | OpenTelemetry Java agent 2.33.1, Alloy, Tempo 3.1.1 | 앱 코드 수정 없는 auto-instrumentation |
+| Dashboard, Alert | Grafana 13.2.4, OCI Notifications, OCI Monitoring, Discord | 경보 규칙 41개, 이메일과 Discord |
 | 접속 | Tailscale, 개인 SSH 키 | 22번 포트를 인터넷에 열지 않음 |
 
 ### 설계 기준
 
 - **무료 한도 안에서 운영합니다.** A1 4 OCPU·24GB와 블록 볼륨 200GB가 상한이고, OCI Quota로 그보다 큰 자원 생성을 막습니다. 서버를 늘려 해결하는 방법은 쓰지 않습니다.
 - **운영 데이터는 앱과 다른 서버에 둡니다.** 앱 서버가 공격받거나 멈춰도 DB 서버는 인터넷에서 닿지 않습니다.
-- **사람이 서버에서 직접 하는 일을 줄입니다.** 배포, 백업, 인증서 갱신, 복원 시험은 스크립트와 타이머가 맡고, 실패하면 경보가 옵니다.
+- **사람이 서버에서 직접 하는 일을 줄입니다.** 배포, 백업, 인증서 갱신, restore test는 스크립트와 systemd timer가 맡고, 실패하면 경보가 옵니다.
 - **되돌릴 수 있는 변경만 합니다.** 배포, Nginx 설정, DB 복원은 실패하면 이전 상태로 돌아갑니다.
 
 ## 2. 서버와 네트워크
@@ -61,7 +61,7 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 | `ject-prod-data` | 사설 `10.20.2.0/24` | 운영 PostgreSQL, Redis, 백업 타이머 | 5432, 6379(운영 앱 서버만) |
 | `ject-dev` | 사설 `10.20.3.0/24` | 개발 BE·FE·DB·Redis, 관측 도구, release 시험 환경 | 8080(운영 앱 서버만), 9090·3100(운영 서버 2대만) |
 
-세 서버 모두 1 OCPU, 메모리 6GB, 부트 볼륨 50GB입니다. 서버마다 수집기(`ject-agent`: Alloy, Node Exporter)가 함께 돕니다.
+세 서버 모두 1 OCPU, 메모리 6GB, 부트 볼륨 50GB입니다. 서버마다 수집 agent(`ject-agent`: Alloy, Node Exporter)가 함께 돕니다.
 
 ### 네트워크
 
@@ -75,28 +75,28 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 | 운영 앱 | 80, 443 | 인터넷 |
 | 운영 데이터 | 5432, 6379 | 운영 앱 NSG |
 | 개발 | 8080 | 운영 앱 NSG |
-| 개발 | 9090(지표 쓰기), 3100(로그·추적 쓰기) | 운영 앱·운영 데이터 NSG |
+| 개발 | 9090(metrics 쓰기), 3100(logs·traces 쓰기) | 운영 앱·운영 데이터 NSG |
 | 전체 | 22 | Bastion 내부 IP `/32` |
 
-### 인프라를 코드로 관리하는 방법
+### Infrastructure as Code
 
 [`infra/oci/`](infra/oci)의 OpenTofu 코드가 VCN, 서브넷, 게이트웨이, NSG, Bastion, 서버, 예약 공인 IP, 버킷, IAM 정책, 알람을 만듭니다.
 
 - 서버와 공인 IP에는 `prevent_destroy`를 걸어 실수로 지우지 못하게 했습니다. 부트 볼륨도 서버를 지울 때 남깁니다.
-- 상태 파일은 저장소에 올리지 않고, 버전 관리를 켠 비공개 버킷에 사본을 둡니다.
-- 서버 안의 설정은 두 단계입니다. cloud-init은 관리자 계정만 만들고, [`bootstrap-host.sh`](infra/scripts/bootstrap-host.sh)와 [`install-role.sh`](infra/scripts/install-role.sh)가 Docker, 로그 용량 제한, 보안 업데이트, 역할별 스크립트를 설치합니다. 두 스크립트는 다시 실행해도 같은 결과가 나오게 만들었습니다.
+- State 파일은 저장소에 올리지 않고, versioning을 켠 비공개 버킷에 사본을 둡니다.
+- 서버 안의 설정은 두 단계입니다. cloud-init은 관리자 계정만 만들고, [`bootstrap-host.sh`](infra/scripts/bootstrap-host.sh)와 [`install-role.sh`](infra/scripts/install-role.sh)가 Docker, 로그 용량 제한, 보안 업데이트, 역할별 스크립트를 설치합니다. 두 스크립트는 여러 번 실행해도 결과가 같습니다(idempotent).
 - Docker는 `live-restore`를 켜서 데몬을 재시작해도 컨테이너가 계속 돕니다. 컨테이너 로그는 10MB 파일 3개까지 남깁니다.
 
 ### 버킷
 
-모두 비공개이며, 서버는 저장된 키 대신 인스턴스 주체(instance principal) 권한으로 접근합니다. 앱의 업로드만 S3 호환 키를 씁니다.
+모두 비공개이며, 서버는 저장된 키 대신 instance principal 권한으로 접근합니다. 앱의 업로드만 S3 호환 키를 씁니다.
 
 | 버킷 | 내용 | 특징 |
 | --- | --- | --- |
 | `ject-db-backups` | 운영 DB 백업 | 운영 데이터 서버만 접근 |
 | `ject-access-logs` | 운영 서버 접속 기록 | 서버는 새 파일 생성만 가능, 365일 뒤 자동 삭제 |
 | `ject-prod-uploads`, `ject-dev-uploads` | 앱 업로드 파일 | 환경별 전용 계정 |
-| `ject-tfstate` | OpenTofu 상태 파일 사본 | 버전 관리 |
+| `ject-tfstate` | OpenTofu state 사본 | versioning |
 
 ## 3. 요청이 지나가는 길
 
@@ -113,17 +113,17 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 
 **Nginx가 하는 일** ([`render-nginx.sh`](infra/scripts/render-nginx.sh), [`nginx.conf`](infra/nginx/nginx.conf))
 
-- **TLS 종료:** TLS 1.2와 1.3만 받고 HSTS를 보냅니다. HTTP 요청은 HTTPS로 돌립니다.
+- **TLS termination:** TLS 1.2와 1.3만 받고 HSTS를 보냅니다. HTTP 요청은 HTTPS로 돌립니다.
 - **관리 경로 차단:** `/actuator`, `/metrics`, `/prometheus`는 밖에서 404입니다. API 문서(Swagger)는 개발에서만 Basic 인증으로 열고 운영에서는 막습니다.
-- **요청 제한:** 본문은 15MB까지 받습니다. 영수증 인식 경로만 16MB이고 동시에 4건까지 처리합니다. 넘으면 앱과 같은 형식의 503 JSON을 돌려줍니다. 영수증 이미지는 디스크 임시 파일 없이 메모리로만 넘깁니다.
-- **로그:** JSON 한 줄로 남기고 쿼리 문자열과 접속 IP는 넣지 않습니다. 팀 Grafana 로그인 시도만 예외로 IP를 남기며, Loki로 보낼 때는 가립니다. 요청마다 `X-Request-Id`를 만들어 BE로 넘기므로 Nginx 로그와 BE 로그를 이어 볼 수 있습니다.
+- **Request limit:** 본문은 15MB까지 받습니다. 영수증 인식 경로만 16MB이고 동시에 4건까지 처리합니다. 넘으면 앱과 같은 형식의 503 JSON을 돌려줍니다. 영수증 이미지는 디스크 임시 파일 없이 메모리로만 넘깁니다.
+- **로그:** JSON 한 줄로 남기고 쿼리 문자열과 접속 IP는 넣지 않습니다. 팀 Grafana 로그인 시도만 예외로 IP를 남기며, Loki로 보낼 때는 masking합니다. 요청마다 correlation ID(`X-Request-Id`)를 만들어 BE로 넘기므로 Nginx 로그와 BE 로그를 이어 볼 수 있습니다.
 - **안전한 설정 교체:** 새 설정을 만든 뒤 `nginx -t`가 실패하면 이전 파일로 되돌립니다.
 
-**인증서** ([`ject-cert`](infra/scripts/ject-cert))는 Let's Encrypt에서 HTTP-01 방식으로 받습니다. 하루 두 번 확인해 만료 30일 이내면 갱신하고, 갱신됐을 때만 Nginx를 다시 읽습니다. 만료가 14일 안으로 다가오면 경보가 옵니다. 주소를 바꿀 때는 [`ject-domain`](infra/scripts/ject-domain)이 발급 시험, 전환, 앱 설정 변경을 처리하고 옛 주소도 계속 받습니다.
+**인증서** ([`ject-cert`](infra/scripts/ject-cert))는 Let's Encrypt에서 HTTP-01 challenge로 받습니다. 하루 두 번 확인해 만료 30일 이내면 갱신하고, 갱신됐을 때만 Nginx를 reload합니다. 만료가 14일 안으로 다가오면 경보가 옵니다. 주소를 바꿀 때는 [`ject-domain`](infra/scripts/ject-domain)이 발급 시험, 전환, 앱 설정 변경을 처리하고 옛 주소도 계속 받습니다.
 
 ## 4. CI/CD
 
-공통 빌드·배포 워크플로는 이 저장소에 있고, 앱 저장소는 `workflow_call`로 불러 씁니다. 앱 저장소는 워크플로를 **커밋 SHA로 고정**하므로 이 저장소가 바뀌어도 앱 배포가 갑자기 달라지지 않습니다.
+공통 빌드·배포 workflow는 이 저장소에 있고, 앱 저장소는 `workflow_call`로 불러 씁니다(reusable workflow). 앱 저장소는 workflow를 **커밋 SHA로 고정**하므로 이 저장소가 바뀌어도 앱 배포가 갑자기 달라지지 않습니다.
 
 ```mermaid
 sequenceDiagram
@@ -143,7 +143,7 @@ sequenceDiagram
     A->>S: 세션을 통해 deploy 계정으로 SSH
     S->>S: 명령 검사(ject-deploy-gate), 배포 잠금
     S->>R: 이번 실행의 토큰으로 이미지 받기
-    S->>N: 무중단 교체, 상태 확인
+    S->>N: Rolling update, health check
     N-->>S: 준비 완료
     S-->>A: 결과
     A->>A: 커밋에 ject/dev-verified와 digest 기록
@@ -154,15 +154,16 @@ sequenceDiagram
 
 ### 빌드 ([`build-arm64.yml`](.github/workflows/build-arm64.yml))
 
-- 서버가 ARM64라서 ARM64 러너에서 바로 빌드합니다. x86 러너를 쓰면 QEMU로 에뮬레이션합니다.
+- 서버가 ARM64라서 ARM64 runner에서 바로 빌드합니다. x86 runner를 쓰면 QEMU로 emulation합니다.
 - 이미지는 `sha-<커밋>` 태그로 올리지만 배포에는 태그 대신 `@sha256:...` digest만 씁니다. 태그는 다른 이미지로 바뀔 수 있고 digest는 바뀌지 않습니다.
-- BE 이미지는 JRE만 담은 실행 이미지에서 root가 아닌 사용자로 돌고, 베이스 이미지도 digest로 고정했습니다.
+- BE 이미지는 multi-stage build로 JRE만 담고 non-root 사용자로 돌며, base image도 digest로 고정했습니다.
+- 이미지를 만드는 외부 action은 tag 대신 commit SHA로 고정해, 누가 tag를 바꿔도 다른 코드가 실행되지 않습니다.
 
 ### 배포 ([`deploy-via-bastion.yml`](.github/workflows/deploy-via-bastion.yml))
 
-- 서버 22번을 열지 않으려고 OCI Bastion의 포트 포워딩 세션을 씁니다. 세션 키는 실행할 때마다 새로 만들고 끝나면 세션을 지웁니다.
+- 서버 22번을 열지 않으려고 OCI Bastion의 port forwarding 세션을 씁니다. 세션 키는 실행할 때마다 새로 만들고 끝나면 세션을 지웁니다.
 - 이미지의 `revision` 라벨이 배포할 커밋과 같은지 확인합니다.
-- 서버의 `deploy` 계정은 셸을 쓸 수 없습니다. SSH 강제 명령인 [`ject-deploy-gate`](infra/scripts/ject-deploy-gate)가 `deploy`, `rollback`, `status`만 통과시킵니다. 키는 환경마다 다르고 Bastion에서 온 접속만 받습니다.
+- 서버의 `deploy` 계정은 셸을 쓸 수 없습니다. SSH forced command인 [`ject-deploy-gate`](infra/scripts/ject-deploy-gate)가 `deploy`, `rollback`, `status`만 통과시킵니다. 키는 환경마다 다르고 Bastion에서 온 접속만 받습니다.
 - CI용 OCI 계정도 환경마다 다르며, IAM 정책상 자기 서버로 가는 세션만 만들 수 있습니다.
 - 이미지를 받는 토큰은 그 실행에서만 유효하고 서버에 남기지 않습니다.
 
@@ -174,26 +175,27 @@ sequenceDiagram
 | 조건 | lint, test 통과 | 같은 digest에 `ject/dev-verified` 기록이 있어야 함 |
 | 이미지 | 새로 빌드 | 개발에서 확인한 이미지를 그대로 사용 |
 
-운영에서는 이미지를 다시 빌드하지 않습니다. 개발에서 검증한 것과 운영에 나가는 것이 바이트 단위로 같습니다.
+운영에서는 이미지를 다시 빌드하지 않습니다(build once, deploy many). 개발에서 검증한 것과 운영에 나가는 것이 바이트 단위로 같습니다.
 
 연결 방법과 필요한 비밀값은 [앱 배포 연결](infra/github-workflows/README.md)에 있습니다.
 
-## 5. 무중단 배포
+## 5. Zero-downtime 배포
 
-[`ject-deploy`](infra/scripts/ject-deploy)는 새 버전의 **예비 앱**을 먼저 켜서 요청을 받게 한 뒤 본 앱을 바꾸고, 마지막에 예비 앱을 지웁니다.
+[`ject-deploy`](infra/scripts/ject-deploy)는 새 버전의 **standby(예비 앱)** 를 먼저 켜서 요청을 받게 한 뒤 본 앱을 바꾸고, 마지막에 standby를 지웁니다.
+새 것을 먼저 늘리고 옛 것을 줄이는 **surge 방식 rolling update**이며, Kubernetes의 `maxSurge: 1`, `maxUnavailable: 0`과 같은 생각입니다.
 
 ![무중단 교체 순서](docs/images/zero-downtime.svg)
 
 ### 단계별로 하는 일
 
 1. **사전 확인.** 환경별 잠금을 잡아 배포를 한 번에 하나만 실행합니다. 다른 배포가 있으면 최대 10분 기다립니다. digest 형식, 허용한 이미지 저장소, 디스크 여유 15%를 확인하고 이미지를 받습니다.
-2. **예비 앱을 켭니다.** `be-standby`는 본 앱과 같은 네트워크 이름 `be`를 함께 씁니다. 켜지는 즉시 Nginx의 요청 대상이 되므로, 데우는 동안 `iptables`로 컨테이너 밖에서 오는 8080 연결을 거절합니다.
-3. **데웁니다.** 서버 안에서만 `/readyz`와 인증이 필요한 경로를 불러 JVM을 데웁니다. 1초 안의 응답이 5번 이어지면 8080을 엽니다.
+2. **standby를 켭니다.** `be-standby`는 본 앱과 같은 네트워크 이름 `be`를 함께 씁니다. 켜지는 즉시 Nginx의 upstream이 되므로, warm-up하는 동안 `iptables`로 컨테이너 밖에서 오는 8080 연결을 거절합니다.
+3. **Warm-up합니다.** 서버 안에서만 `/readyz`와 인증이 필요한 경로를 불러 JVM을 데웁니다. 1초 안의 응답이 5번 이어지면 8080을 엽니다.
 4. **함께 받습니다.** Nginx는 `be`의 주소를 10초 동안 기억합니다. 새 주소를 알 때까지 12초 기다립니다.
-5. **본 앱을 바꿉니다.** 이전 본 앱은 최대 30초 동안 처리 중인 요청을 끝내고 내려갑니다. 새 본 앱도 2, 3번처럼 데운 뒤 엽니다. 그동안은 예비 앱이 모든 요청을 받습니다.
-6. **확인하고 정리합니다.** 컨테이너 상태 검사, 게이트웨이에서 앱으로 직접 요청, Nginx를 거친 요청을 모두 통과하면 30초 뒤 예비 앱을 지웁니다.
+5. **본 앱을 바꿉니다.** 이전 본 앱은 최대 30초 동안 처리 중인 요청을 끝내고 내려갑니다(graceful shutdown). 새 본 앱도 2, 3번처럼 warm-up한 뒤 엽니다. 그동안은 standby가 모든 요청을 받습니다.
+6. **확인하고 정리합니다.** 컨테이너 health check, gateway에서 앱으로 직접 요청, Nginx를 거친 요청을 모두 통과하면 30초 뒤 standby를 지웁니다.
 
-FE도 같은 순서로 바꿉니다. 켜자마자 빠르게 응답하므로 데우기와 포트 닫기는 하지 않습니다.
+FE도 같은 순서로 바꿉니다. 켜자마자 빠르게 응답하므로 warm-up과 포트 닫기는 하지 않습니다.
 
 ### 요청이 끊기지 않는 이유
 
@@ -201,30 +203,30 @@ FE도 같은 순서로 바꿉니다. 켜자마자 빠르게 응답하므로 데�
 | --- | --- |
 | Nginx가 옛 컨테이너 주소를 기억함 | 요청 대상을 변수로 두고 Docker DNS를 10초마다 다시 조회 |
 | 사라진 주소에 연결하느라 기다림 | `proxy_connect_timeout 500ms`, 실패하면 다른 주소로 다시 보냄 |
-| 갓 켠 BE의 첫 응답이 6초 넘게 걸림 | 데운 뒤에만 포트를 엶 |
+| 갓 켠 BE의 첫 응답이 6초 넘게 걸림(cold start) | warm-up 뒤에만 포트를 엶 |
 | 서버의 CPU가 1개라 켜지는 앱이 요청 받는 앱을 느리게 함 | 켜지는 앱의 `cpu-shares`를 1024에서 256으로 낮췄다가 되돌림 |
-| 두 앱이 함께 돌 때 예약 작업이 두 번 실행됨 | 예비 앱은 `APP_SCHEDULING_ENABLED=false`로 켬 |
+| 두 앱이 함께 돌 때 예약 작업이 두 번 실행됨 | standby는 `APP_SCHEDULING_ENABLED=false`로 켬 |
 
 ### 실패했을 때
 
-- **예비 앱이 준비되지 않으면** 예비 앱만 지웁니다. 이전 버전은 한 번도 멈추지 않습니다.
+- **standby가 준비되지 않으면** standby만 지웁니다. 이전 버전은 한 번도 멈추지 않습니다.
 - **본 앱을 바꾼 뒤 확인에 실패하면** 이전 이미지로 자동 복구합니다.
-- **나중에 문제를 발견하면** `ject-deploy rollback`으로 직전에 성공한 이미지로 돌아갑니다. 롤백으로 버린 이미지와 실패한 이미지는 후보에서 빼므로 롤백을 반복해도 문제 있는 버전으로 돌아가지 않습니다.
+- **나중에 문제를 발견하면** `ject-deploy rollback`으로 직전에 성공한 이미지로 돌아갑니다. rollback으로 버린 이미지와 실패한 이미지는 후보에서 빼므로 rollback을 반복해도 문제 있는 버전으로 돌아가지 않습니다.
 - 모든 배포는 시각, 이미지, 실행한 사람, 결과를 `deploy-history.jsonl`에 남깁니다. 최근 성공한 이미지 3개를 서버에 보관합니다.
 
-### 블루그린, 롤링, 카나리와 비교
+### 다른 배포 방식과 비교
 
 | 방식 | 내용 | 이 프로젝트 |
 | --- | --- | --- |
-| 블루그린 | 같은 환경 두 벌을 두고 한 번에 전환 | **일부 사용.** 새 버전을 따로 켜서 확인한 뒤 넘기는 점이 같습니다. 서버당 메모리가 6GB라 두 벌을 계속 켜 두지 않고 배포할 때만 예비 앱을 띄웁니다. |
-| 롤링 | 여러 대를 차례로 교체 | **일부 사용.** 예비 앱과 본 앱을 차례로 새 버전으로 바꿉니다. 잠시 두 버전이 함께 요청을 받습니다. |
-| 카나리 | 일부 요청만 새 버전에 보내고 지표를 비교해 늘림 | **쓰지 않습니다.** 요청이 적어 5%만 나누면 오류율을 비교할 만큼 모이지 않습니다. 대신 개발에서 같은 이미지를 먼저 검증하고, 상태 확인에 실패하면 자동으로 되돌립니다. |
+| Rolling update | 새 버전을 늘리고 옛 버전을 줄이며 차례로 교체 | **사용합니다.** 배포할 때만 standby 한 개를 더 띄웁니다. 잠시 두 버전이 함께 요청을 받습니다. |
+| Blue-green | 같은 환경 두 벌을 두고 트래픽을 한 번에 전환 | **쓰지 않습니다.** 서버당 메모리가 6GB라 두 벌을 계속 켜 둘 수 없습니다. 새 버전을 확인한 뒤에만 요청을 받게 하는 점은 가져왔습니다. |
+| Canary | 일부 요청만 새 버전에 보내고 metrics를 비교하며 늘림 | **쓰지 않습니다.** 요청이 적어 5%만 나누면 오류율을 비교할 만큼 모이지 않습니다. 대신 개발에서 같은 이미지를 먼저 검증하고, health check에 실패하면 자동으로 되돌립니다. |
 
-카나리는 요청이 충분히 늘고 앱 서버가 2대 이상일 때 다시 검토합니다.
+Canary는 요청이 충분히 늘고 앱 서버가 2대 이상일 때 다시 검토합니다.
 
 ### 앱이 지켜야 할 것
 
-- 두 버전이 잠시 같은 DB를 씁니다. DB 변경(Flyway)은 **이전 버전도 계속 동작하게** 만듭니다. 컬럼을 지우거나 이름을 바꿀 때는 그 컬럼을 쓰지 않는 버전을 먼저 배포합니다.
+- 두 버전이 잠시 같은 DB를 씁니다. DB migration(Flyway)은 **이전 버전도 계속 동작하게** 만듭니다(expand and contract). 컬럼을 지우거나 이름을 바꿀 때는 그 컬럼을 쓰지 않는 버전을 먼저 배포합니다.
 - 본 앱을 바꾸는 약 2분 동안 시작할 예약 작업은 건너뛰고 다음 시각에 돕니다. 하루 한 번 도는 정리 작업 시각인 03:00~03:55(KST)에는 배포하지 않습니다.
 
 ### 실측 결과(2026-12-22, 개발 서버)
@@ -248,9 +250,9 @@ CPU 우선순위를 낮추기 전에는 배포 중 가장 느린 응답이 3.5�
 | 최대 연결 | 60 | 30 |
 | 접근 | 사설 IP, 운영 앱 서버만 | 서버 안(`127.0.0.1`)과 개발 앱 네트워크 |
 
-- 운영 DB는 데이터 체크섬을 켜서 디스크 손상을 찾을 수 있게 했습니다. 비밀번호는 `scram-sha-256`으로 저장합니다.
+- 운영 DB는 data checksum을 켜서 디스크 손상을 찾을 수 있게 했습니다. 비밀번호는 `scram-sha-256`으로 저장합니다.
 - 앱은 관리자 계정이 아닌 전용 계정으로 접속합니다. 사람은 `ject-db-person`으로 만든 개인별 읽기 계정을 씁니다.
-- 운영 로그에는 1초 넘는 쿼리, 잠금 대기, 구조 변경, 접속 기록을 남깁니다. 쿼리 값과 제약 위반 상세에는 사용자 입력이 들어갈 수 있어 남기지 않습니다.
+- 운영 로그에는 1초 넘는 slow query, lock 대기, DDL, 접속 기록을 남깁니다. 쿼리 값과 제약 위반 상세에는 사용자 입력이 들어갈 수 있어 남기지 않습니다.
 - 개발 DB의 pg_cron은 가입을 끝내지 않은 회원을 매일 03:35(KST)에 지웁니다. 운영에는 보관 기간이 정해진 뒤 넣습니다.
 
 ### Redis
@@ -261,7 +263,7 @@ CPU 우선순위를 낮추기 전에는 배포 중 가장 느린 응답이 3.5�
 
 ### 목표
 
-| 상황 | 잃을 수 있는 시간(RPO) | 되살리는 시간(RTO) |
+| 상황 | RPO(잃을 수 있는 시간) | RTO(되살리는 시간) |
 | --- | --- | --- |
 | 잘못된 배포나 SQL로 DB가 망가짐 | 1시간 | 1시간 |
 | 운영 데이터 서버를 잃음 | 1시간 | 4시간 |
@@ -290,16 +292,16 @@ flowchart TB
     R -- 성공 --> DB
 ```
 
-- **백업의 일관성:** 덤프와 행 수를 같은 스냅샷에서 뽑아, 백업 도중 데이터가 바뀌어도 비교가 어긋나지 않습니다.
+- **Consistency:** dump와 행 수를 같은 snapshot에서 뽑아, 백업 도중 데이터가 바뀌어도 비교가 어긋나지 않습니다.
 - **반쯤 올라간 백업 구분:** 모든 파일의 크기를 확인한 뒤 `MANIFEST.json`을 마지막에 올립니다. 이 파일이 없는 백업은 쓰지 않습니다.
 - **보관:** 7일이 지나면 지웁니다. 7일 안에 성공한 백업이 없어도 최근 성공한 7개는 남깁니다.
-- **복원 시험:** 백업 파일이 있다는 것과 복원된다는 것은 다릅니다. 매주 실제로 복원해 역할, 권한, 데이터를 확인합니다.
+- **Restore test:** 백업 파일이 있다는 것과 복원된다는 것은 다릅니다. 매주 실제로 복원해 역할, 권한, 데이터를 확인합니다.
 - **복원 도구의 안전장치:** 지금 DB를 지우지 않고 이름만 바꿔 둡니다. 복원 중 PostgreSQL이 죽어도 원래 DB로 돌아갑니다.
 - **탈퇴 회원:** 복원하면 백업 뒤에 탈퇴한 회원의 정보가 되살아납니다. 복원 도구가 그 회원 ID를 알려 주고, BE가 켜질 때 다시 탈퇴 처리합니다.
 
-실패하면 경보가 오고, 2시간 30분 동안 성공이 없으면 긴급 경보가 옵니다. 시점 복구(WAL 보관)는 DB가 5GB를 넘거나 1시간 손실을 받아들일 수 없게 되면 도입합니다.
+실패하면 경보가 오고, 2시간 30분 동안 성공이 없으면 긴급 경보가 옵니다. PITR(WAL archiving)은 DB가 5GB를 넘거나 1시간 손실을 받아들일 수 없게 되면 도입합니다.
 
-### 훈련 결과(2026-12-22)
+### Restore drill 결과(2026-12-22)
 
 | 시험 | 결과 | 시간 |
 | --- | --- | --- |
@@ -310,19 +312,19 @@ flowchart TB
 
 명령과 전체 절차는 [백업과 복구](infra/BACKUP.md)에 있습니다.
 
-## 8. 관측: 지표, 로그, 추적
+## 8. Observability: Metrics, Logs, Traces
 
-지표는 **무엇이 이상한지**, 로그는 **무슨 일이 있었는지**, 추적은 **어디서 느렸는지**를 알려 줍니다. 세 가지를 개발 서버 한 곳에 모아 Grafana에서 함께 봅니다.
+Metrics는 **무엇이 이상한지**, logs는 **무슨 일이 있었는지**, traces는 **어디서 느렸는지**를 알려 줍니다. 세 가지를 개발 서버 한 곳에 모아 Grafana에서 함께 봅니다.
 
 ![관측 데이터 흐름](docs/images/observability.svg)
 
-### 수집 방식: 밀어 넣기
+### 수집 방식: Push
 
-Prometheus는 보통 대상 서버에 접속해 지표를 가져옵니다. 여기서는 각 서버의 Alloy가 지표를 모아 개발 서버로 **밀어 넣습니다**(remote write). 운영 서버에 관측용 포트를 새로 열지 않기 위해서입니다.
+Prometheus는 보통 대상 서버에 접속해 metrics를 가져옵니다(pull). 여기서는 각 서버의 Alloy가 같은 서버 안에서 가져온 뒤 개발 서버로 **보냅니다**(push, remote write). 운영 서버에 관측용 포트를 새로 열지 않기 위해서입니다.
 
 받는 쪽인 [`obs-gateway`](infra/observability/gateway/obs-gateway.conf)는 비밀번호를 확인하고 쓰기 경로 세 개(`/api/v1/write`, `/loki/api/v1/push`, `/v1/traces`)만 통과시킵니다. 운영 서버가 침해돼도 이 통로로 저장된 지표나 로그를 읽을 수 없습니다.
 
-### 지표: Prometheus
+### Metrics: Prometheus
 
 | 출처 | 내용 | 주기 |
 | --- | --- | --- |
@@ -330,37 +332,37 @@ Prometheus는 보통 대상 서버에 접속해 지표를 가져옵니다. 여�
 | Spring Boot Actuator, Micrometer | 요청 수, 응답 시간, JVM, DB 커넥션 풀 | 30초 |
 | [`ject-host-metrics`](infra/scripts/ject-host-metrics) | 컨테이너 재시작·메모리 부족 종료·상태 검사, PostgreSQL 연결·잠금·오래된 트랜잭션·크기 | 1분 |
 | 백업·복원 시험·접속 기록 업로드 결과 | 마지막 성공 시각, 걸린 시간 | 실행할 때 |
-| Redis | 메모리, 연결, 축출된 키 | [선택 구성](infra/observability/redis-README.md) |
-| 외부 주소 시험(blackbox) | 공인 주소의 HTTPS 응답, 인증서 만료일 | 1분 |
+| Redis | 메모리, 연결, evicted keys | [선택 구성](infra/observability/redis-README.md) |
+| 외부 주소 확인(blackbox probe) | 공인 주소의 HTTPS 응답, 인증서 만료일 | 1분 |
 | 관측 도구 자신 | Prometheus, Loki, Grafana, Tempo, 수집기 | 1분 |
 
-14일 또는 8GB까지 보관합니다. BE의 관리 포트(8081)는 서버 안(`127.0.0.1`)에만 열어 같은 서버의 Alloy만 읽습니다. 외부 주소 시험은 개발 서버에서 인터넷을 거쳐 들어오므로 DNS, 인증서, Nginx, 앱까지 사용자와 같은 길을 확인합니다.
+14일 또는 8GB까지 보관합니다. BE의 관리 포트(8081)는 서버 안(`127.0.0.1`)에만 열어 같은 서버의 Alloy만 읽습니다. Blackbox probe는 개발 서버에서 인터넷을 거쳐 들어오므로 DNS, 인증서, Nginx, 앱까지 사용자와 같은 길을 확인합니다.
 
-### 로그: Loki
+### Logs: Loki
 
 Alloy가 모든 컨테이너의 출력과 systemd 로그(백업, 배포, 커널의 메모리 부족 기록 등)를 모읍니다. 보관 기간은 7일이고, 개발 서버의 앱 활동 기록과 AI 오류 분석 기록만 90일입니다.
 
-- **민감 정보를 두 번 막습니다.** 먼저 앱이 남기지 않고, 그래도 새어 나온 값은 Alloy가 가립니다. 대상은 토큰, 비밀번호, 쿠키, JWT, 이메일, 전화번호, 카드 번호, 접속 IP, 초대 코드입니다. 영수증 원문이 들어간 줄은 통째로 버립니다.
-- **라벨은 값의 종류가 적은 것만 씁니다**(`host`, `env`, `service`, `container`, `level`, `unit`). 회원 ID나 요청 ID를 라벨로 쓰면 Loki의 색인이 급격히 커집니다.
+- **민감 정보를 두 번 막습니다.** 먼저 앱이 남기지 않고, 그래도 새어 나온 값은 Alloy가 masking합니다. 대상은 토큰, 비밀번호, 쿠키, JWT, 이메일, 전화번호, 카드 번호, 접속 IP, 초대 코드입니다. 영수증 원문이 들어간 줄은 통째로 버립니다.
+- **Label은 값의 종류가 적은(low cardinality) 것만 씁니다**(`host`, `env`, `service`, `container`, `level`, `unit`). 회원 ID나 요청 ID를 label로 쓰면 Loki의 index가 급격히 커집니다.
 - 개발 서버에서는 [`ject-demo-watch`](infra/scripts/ject-demo-watch)가 만들기, 수정, 삭제, 로그인 같은 앱 동작을 회원 번호, 기기, 결과, 걸린 시간과 함께 활동 기록으로 저장합니다. 유저 테스트 때는 문제 상황을 Discord로 바로 알립니다.
 - 1분마다 도는 작업의 정상 기록과 상태 검사 기록은 버려 필요한 로그가 묻히지 않게 합니다.
 
-### 추적: OpenTelemetry와 Tempo
+### Traces: OpenTelemetry와 Tempo
 
-BE 컨테이너에 **OpenTelemetry Java 에이전트**를 붙였습니다. 앱 코드와 이미지는 바꾸지 않고, 서버의 환경 파일과 에이전트 파일만 추가합니다. 파일을 지우고 다시 배포하면 꺼집니다.
+BE 컨테이너에 **OpenTelemetry Java agent**를 붙였습니다. 앱 코드와 이미지는 바꾸지 않고, 서버의 환경 파일과 agent 파일만 추가합니다. 파일을 지우고 다시 배포하면 꺼집니다.
 
-1. 에이전트가 HTTP 요청, SQL(JDBC), Redis(Lettuce), 외부 API 호출, 예약 작업마다 span을 만듭니다. 지표와 로그는 이미 다른 경로로 모으므로 추적만 켰습니다.
-2. span을 OTLP(HTTP)로 수집기에 보냅니다. 수집기는 로그용과 따로 띄운 Alloy입니다.
-3. 수집기가 상태 검사 추적을 버리고 **허용한 정보만 남깁니다.** 경로 패턴(`GET /api/v1/trips/{tripId}`), 상태 코드, SQL 종류와 테이블 이름, 예외 클래스 이름, 외부 호스트 이름은 남기고 URL 원문, 쿼리, SQL 문, 예외 메시지는 지웁니다.
-4. Tempo가 7일 보관합니다. 로그 보관 기간과 같아서 남아 있는 로그에서는 추적도 열 수 있습니다. 전용 1GiB 파일시스템만 써서 디스크를 다 채우지 못합니다.
+1. Agent가 HTTP 요청, SQL(JDBC), Redis(Lettuce), 외부 API 호출, 예약 작업마다 span을 만듭니다. Metrics와 logs는 이미 다른 경로로 모으므로 traces만 켰습니다.
+2. Span을 OTLP(HTTP)로 collector에 보냅니다. Collector는 로그용과 따로 띄운 Alloy입니다.
+3. Collector가 health check trace를 버리고 **허용한 정보만 남깁니다.** 경로 패턴(`GET /api/v1/trips/{tripId}`), 상태 코드, SQL 종류와 테이블 이름, 예외 클래스 이름, 외부 호스트 이름은 남기고 URL 원문, 쿼리, SQL 문, 예외 메시지는 지웁니다.
+4. Tempo가 7일 보관합니다. 로그 보관 기간과 같아서 남아 있는 로그에서는 trace도 열 수 있습니다. 전용 1GiB 파일시스템만 써서 디스크를 다 채우지 못합니다.
 
-에이전트는 로그에도 `trace_id`를 넣습니다. Grafana에서 로그 한 줄을 열면 그 요청의 추적으로, 추적에서는 같은 요청의 로그로 바로 넘어갑니다.
+Agent는 로그에도 `trace_id`를 넣습니다. Grafana에서 로그 한 줄을 열면 그 요청의 trace로, trace에서는 같은 요청의 로그로 바로 넘어갑니다.
 
-계측을 모두 켜면 0.5 CPU에서 BE가 켜지는 시간이 67초에서 105초로 늘었습니다. 필요한 계측만 켜서 88초로 줄였습니다. 운영 BE는 설정까지 마쳤고 첫 배포부터 추적을 보냅니다.
+계측을 모두 켜면 0.5 CPU에서 BE가 켜지는 시간이 67초에서 105초로 늘었습니다. 필요한 계측만 켜서 88초로 줄였습니다. 운영 BE는 설정까지 마쳤고 첫 배포부터 trace를 보냅니다.
 
-자세한 설정은 [추적 수집](infra/observability/otel/README.md)에 있습니다.
+자세한 설정은 [Trace 수집](infra/observability/otel/README.md)에 있습니다.
 
-### 화면: Grafana
+### Dashboards: Grafana
 
 | 대시보드 | 볼 수 있는 것 |
 | --- | --- |
@@ -377,9 +379,9 @@ Grafana를 둘로 나눴습니다.
 
 대시보드와 기본 경보 규칙은 [`generate.py`](infra/observability/grafana/generate.py)로 만들어 화면에서 고친 내용이 코드와 달라지지 않게 합니다.
 
-## 9. 경보
+## 9. Alerting
 
-### 규칙 41개
+### Alert rule 41개
 
 | 묶음 | 예시 |
 | --- | --- |
@@ -389,13 +391,13 @@ Grafana를 둘로 나눴습니다.
 | 앱 | 5xx 비율 5%, 응답 p95 1초, 오류 로그, 예약 작업 실패, 앱 지표 끊김 |
 | 외부 | 공인 주소 접속 실패, 인증서 14일 이내 만료, Nginx 5xx, 팀 Grafana의 비로그인 차단 실패 |
 | 백업·기록 | 백업 실패, 2시간 30분 동안 성공 없음, 복원 시험 실패·8일 넘게 없음, 접속 기록 업로드 멈춤 |
-| 관측 도구 | 수집 실패, 지표·로그 유실, 추적 유실·끊김 |
+| 관측 도구 | 수집 실패, metrics·logs 유실, traces 유실·끊김 |
 
 ### 전달 경로
 
 1. **Grafana 경보**는 두 곳으로 갑니다. 이메일은 `ject-alert-relay`와 OCI Notifications를 거치고, Discord는 Grafana가 직접 보냅니다. 해소되면 해소 알림도 보내고, 계속되면 4시간마다 다시 알립니다.
 2. **OCI Monitoring 알람**은 서버 밖에서 VM 응답 없음과 메모리 90%를 봅니다. 이메일로 가고, `ject-oci-alarm-watch`가 Discord로도 전달합니다.
-3. **경보 시스템이 멈춘 경우**는 `ject-obs-watch`가 맡습니다. 개발 서버는 Grafana를, 운영 앱 서버는 개발 서버를 2분마다 확인하고 3번 연속 실패하면 Discord로 직접 알립니다.
+3. **경보 시스템이 멈춘 경우**(dead man's switch)는 `ject-obs-watch`가 맡습니다. 개발 서버는 Grafana를, 운영 앱 서버는 개발 서버를 2분마다 확인하고 3번 연속 실패하면 Discord로 직접 알립니다.
 
 경보마다 처음 확인할 것과 해서는 안 되는 조치는 [경보 대응 절차](infra/observability/ALERT-RUNBOOK.md)에 있습니다.
 
@@ -426,7 +428,7 @@ CPU와 메모리 상한을 두고 CPU 우선순위를 개발 앱의 4분의 1로
 
 | 시험 | 확인하는 것 |
 | --- | --- |
-| [`local-e2e.sh`](infra/tests/local-e2e.sh) | 배포, 무중단 교체, 자동 복구, 롤백, 동시 배포 차단, 백업, 보관, 복원. OCI는 대역(`fake-oci.py`)을 씁니다. |
+| [`local-e2e.sh`](infra/tests/local-e2e.sh) | 배포, zero-downtime 교체, 자동 복구, rollback, 동시 배포 차단, 백업, 보관, 복원. OCI는 mock(`fake-oci.py`)을 씁니다. |
 | [`local-obs-e2e.sh`](infra/tests/local-obs-e2e.sh) | 지표·로그 전송, 민감 정보 가림, 경보 중계, Swagger 접근 제한 |
 | `test_*.py` | 이미지 허용 범위, 경보 규칙, 복원 비교, 인증서 갱신, Grafana 접근 제한 등 |
 | [`infra-checks`](.github/workflows/infra-checks.yml) | PR과 `main`에서 `test_*.py`, 셸 문법, 워크플로 사본 일치 확인 |
@@ -444,12 +446,29 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 
 2026-12-22 배포·백업 통합 시험은 63개 항목을 모두 통과했습니다.
 
-## 13. 한계와 다음 단계
+## 13. 일반적인 방식과 비교, 한계
 
-- **서버가 한 대씩입니다.** 앱 배포는 끊기지 않지만 서버 자체가 멈추면 서비스도 멈춥니다. 자동 장애 전환은 없고, 다시 만드는 목표 시간은 4시간입니다.
-- **관측 도구가 개발 서버에 있습니다.** 개발 서버가 멈추면 그동안의 운영 지표와 로그가 비고, 앞의 `ject-obs-watch`와 OCI 알람만 남습니다.
-- **운영 첫 배포가 남았습니다.** 배포한 뒤 운영에서 무중단 교체를 확인하고, 실제 데이터로 복구 시간을 다시 잽니다.
-- **요청이 늘면** 앱 서버를 늘린 뒤 카나리를, 데이터가 커지면 시점 복구를 검토합니다.
+서버 3대, 적은 트래픽, 비용 0원이 조건이라 업계에서 흔히 쓰는 방식을 그대로 쓴 곳과 작게 줄인 곳이 있습니다.
+
+| 영역 | 흔히 쓰는 방식 | 여기서 쓰는 방식 | 이유 |
+| --- | --- | --- | --- |
+| 실행 환경 | Kubernetes, 관리형 컨테이너 서비스 | Docker Compose | 앱 서버가 한 대라 여러 서버에 나눠 띄우는 이점이 없고, control plane과 agent가 쓸 메모리를 앱에 남깁니다. |
+| 배포 | Rolling update 또는 blue-green | Surge 방식 rolling update | 같은 방식을 스크립트로 구현했습니다. |
+| 이미지 승격 | Build once, digest 고정 | 같음 | |
+| IaC | Terraform·OpenTofu, remote state | OpenTofu, 로컬 state와 버킷 사본 | 적용하는 사람이 한 명이라 state lock이 필요하지 않습니다. 두 명이 되면 remote backend로 옮깁니다. |
+| Observability | Prometheus, Loki, Tempo, Grafana, OpenTelemetry | 같음 | 운영 서버에 포트를 열지 않으려고 pull 대신 push를 씁니다. |
+| DB 백업 | 관리형 DB, PITR | 매시 `pg_dump`, 매주 restore test | 데이터가 작아 전체 dump가 몇 초에 끝납니다. 대신 최대 1시간을 잃을 수 있습니다. |
+| 서버 접속 | VPN 또는 bastion, 개인 키 | 같음 | |
+
+### 아직 모자란 점
+
+- **SPOF가 있습니다.** 앱 배포는 끊기지 않지만 서버 자체가 멈추면 서비스도 멈춥니다. 자동 failover는 없고, 다시 만드는 목표 시간은 4시간입니다.
+- **관측 도구가 개발 서버에 있습니다.** 개발 서버가 멈추면 그동안의 운영 metrics와 logs가 비고, `ject-obs-watch`와 OCI 알람만 남습니다.
+- **운영 데이터 서버가 자기 백업을 지울 수 있습니다.** 7일 지난 백업을 서버가 직접 지우기 때문입니다. 서버가 침해되면 DB와 백업을 함께 잃을 수 있어, 삭제는 버킷의 lifecycle policy에 맡기고 서버의 삭제 권한을 빼는 것이 다음 순서입니다.
+- **백업이 한 리전에만 있습니다.** 리전 전체 장애에 대비한 사본은 없습니다.
+- **CI가 오래 쓰는 OCI API key로 인증합니다.** 권한은 자기 서버의 Bastion 세션으로 제한했습니다. 요즘은 실행할 때마다 짧은 토큰을 받는 OIDC를 많이 씁니다.
+- **이미지의 취약점을 자동으로 검사하지 않습니다.**
+- **운영 첫 배포가 남았습니다.** 배포한 뒤 운영에서 zero-downtime 교체를 확인하고, 실제 데이터로 복구 시간을 다시 잽니다.
 
 ## 14. 디렉터리와 문서
 
@@ -479,4 +498,4 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 | 따로 떼어 시험한다 | [release 서버](infra/RELEASE.md) |
 
 앱 코드는 [백엔드](https://github.com/JECT-Study/Billit-5th-Server)와 [프론트엔드](https://github.com/JECT-Study/Billit-5th-Client) 저장소에, 정책과 설계는 [문서](https://github.com/JECT-Study/Billit-5th-Docs) 저장소에 있습니다.
-비밀값과 OpenTofu 상태 파일은 이 저장소에 올리지 않습니다.
+비밀값과 OpenTofu state 파일은 이 저장소에 올리지 않습니다.
