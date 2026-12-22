@@ -142,13 +142,15 @@ gate() { in_netns "$2" iptables "$1" INPUT ! -i lo -p tcp --dport 8080 -j REJECT
 
 # BE를 띄우고 데운 뒤에만 요청을 받게 한다. 컨테이너는 켜지는 순간 `be` 이름에 들어가는데 JVM의 첫 응답은 6초 넘게 걸린다.
 # 그동안 앱 포트를 컨테이너 밖에서만 거절하면 Nginx가 다른 앱으로 다시 보낸다. 규칙은 컨테이너가 다시 켜지면 사라진다.
+# 켜지는 동안 CPU 순서도 뒤로 미룬다. VM의 CPU가 1개라 같은 순서로 나누면 요청을 받는 앱이 느려진다.
+cpu_shares() { docker update --cpu-shares "$2" "$1" >/dev/null || log "CPU 우선순위를 바꾸지 못했습니다"; }   # cid 값(기본 1024)
 GATED=""
-trap '[ -z "$GATED" ] || gate -D "$GATED" 2>/dev/null || true' EXIT
+trap '[ -z "$GATED" ] || { gate -D "$GATED" 2>/dev/null || true; cpu_shares "$GATED" 1024; }' EXIT
 up_warm() {   # service (다른 BE가 요청을 받고 있을 때만 쓴다)
   local cid fast=0 rc=0
   compose --profile standby up -d --no-deps "$1" || return 1
   cid="$(compose --profile standby ps -q "$1" | head -1)"
-  if gate -I "$cid"; then GATED="$cid"; else log "앱 포트를 닫지 못해 데우는 동안에도 요청을 받습니다"; fi
+  if gate -I "$cid"; then GATED="$cid"; cpu_shares "$cid" 256; else log "앱 포트를 닫지 못해 데우는 동안에도 요청을 받습니다"; fi
   compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1" || rc=1
   if [ "$rc" = 0 ]; then
     # 1초 안에 연달아 5번 답할 때까지 부른다. 로그인이 필요한 경로도 불러 인증 처리까지 데운다(401이 정상).
@@ -159,7 +161,7 @@ up_warm() {   # service (다른 BE가 요청을 받고 있을 때만 쓴다)
     done
     [ "$fast" -ge 5 ] || log "데우기가 끝나지 않았지만 준비 확인으로 넘어갑니다"
   fi
-  if [ -n "$GATED" ]; then gate -D "$cid" && GATED="" || rc=1; fi
+  if [ -n "$GATED" ]; then cpu_shares "$cid" 1024; gate -D "$cid" && GATED="" || rc=1; fi
   return "$rc"
 }
 up_service() {   # service
