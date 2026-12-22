@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""시연 동안 개발 서버 로그(Loki)를 15초마다 읽어 오류와 설명이 필요한 상황을 Discord로 알린다(개발 VM, root).
+"""개발 서버 로그(Loki)를 15초마다 읽어 앱 활동을 저장하고 오류를 Discord로 알린다(개발 VM, root).
 
-실행: ject-demo-watch --until 2026-12-19T19:00   끝나면 요약을 보내고 스스로 종료한다.
+상시: ject-demo-watch --serve   ject-demo-watch.service가 실행한다. 활동은 모두 저장하고 오류(🔴)만 AI 없이 알린다.
+테스트: ject-demo-watch --until 2026-12-19T19:00   그 시각까지 설명이 필요한 상황(🟡)도 알리고 AI 분석을 붙인다. 끝나면 요약을 보낸다.
+      --until now 는 바로 끝낸다. 상시 서비스가 시각 파일을 읽어 바꾸므로 다시 시작하지 않아도 된다.
 시험: ject-demo-watch --selftest / ject-demo-watch --replay 24 (지난 N시간을 보내지 않고 출력만)
-      --replay 24 --save 는 지난 문제의 AI 분석을 Grafana용으로 Loki에 저장한다(Discord로는 안 보냄).
-문제마다 Claude가 같은 요청의 서버 기록과 직전 요청을 보고 원인·해결 방법을 쓴다. 결과는 Loki {service="ai-analysis"}.
+      --replay 24 --save 는 지난 활동과 문제를 Grafana용으로 Loki에 저장한다(Discord로는 안 보냄). --ai를 붙이면 AI 분석도 한다.
+테스트 중에는 문제마다 Claude가 같은 요청의 서버 기록과 직전 요청을 보고 원인·해결 방법을 쓴다. 결과는 Loki {service="ai-analysis"}.
 앱에서 일어난 동작(만들기·수정·삭제·로그인)은 Loki {service="activity"}에 한 줄씩 남긴다. 서버 로그에 member_id가 있으면 회원 번호도 적는다.
 개발 서버 전용이다. 활동·분석 기록은 90일 남으므로, 운영에 쓰려면 개인정보 정책서의 로그 보관 기간(7일)부터 정해야 한다.
 AI 키 /srv/ject/secrets/demo_watch_anthropic_key(root, 0600). 키가 없거나 호출이 실패하면 규칙에 적힌 설명만 보낸다.
@@ -14,9 +16,12 @@ import collections, concurrent.futures, datetime, json, pathlib, re, subprocess,
 
 LOKI = "http://127.0.0.1:3100/loki/api/v1"
 GRAFANA = "https://grafana.billit.kr/d/ject-issues"
-QUERY = '{container=~"ject-dev-be-1|ject-dev-gateway-nginx-1"}'
+QUERY = '{container=~"ject-dev-be-1|ject-dev-be-standby-1|ject-dev-gateway-nginx-1"}'
 WEBHOOK_FILE = "/srv/ject/secrets/demo_watch_discord_webhook"
 KST = datetime.timezone(datetime.timedelta(hours=9))
+UNTIL_FILE = pathlib.Path("/srv/ject/demo-watch-until")    # 테스트가 끝나는 시각(epoch 초)
+CURSOR_FILE = pathlib.Path("/srv/ject/demo-watch-cursor")  # 마지막으로 읽은 시각(ns). 다시 켜지면 여기부터 읽는다
+MAX_CATCH_UP = 50 * 60  # Loki는 한 흐름에서 1시간 넘게 지난 기록을 거절한다. 더 오래 꺼져 있었으면 --replay로 채운다
 POLL, OVERLAP, LIMIT = 15, 120, 5000
 BUSY_PER_MIN = 900
 DOCS = pathlib.Path("/srv/ject/billit-docs")  # 공개 저장소 JECT-Study/Billit-5th-Docs. 켤 때마다 최신으로 받는다
@@ -117,7 +122,10 @@ def normalize(path):
 
 
 def device(ua):
-    """iOS 버전은 Darwin 버전으로 추정한다(24는 iOS 18, 25는 iOS 26, 26부터는 같은 번호)."""
+    """앱이 버전과 기종을 보내면 그대로 쓴다. 옛 앱은 Darwin 버전으로 iOS 버전만 추정한다(24는 iOS 18, 25는 iOS 26, 26부터는 같은 번호)."""
+    sent = re.fullmatch(r"Billit/(\S+) \(([^;()]+); ([^()]+)\)", ua)
+    if sent:
+        return f"{sent[3]} ({sent[2]}) 앱 {sent[1]}"
     darwin = re.search(r"Darwin/(\d+)", ua)
     if ua.startswith("Billit/") and darwin:
         n = int(darwin[1])
@@ -196,7 +204,7 @@ def evidence(now_ns, d):
     out = []
     rid = d.get("request_id") or d.get("requestId") or ""
     if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", rid):
-        for line in fetch_lines(f'{{container="ject-dev-be-1"}} |~ "^\\\\{{" |= "{rid}"', now_ns - minute, now_ns + minute, 40):
+        for line in fetch_lines(f'{{container=~"ject-dev-be-1|ject-dev-be-standby-1"}} |~ "^\\\\{{" |= "{rid}"', now_ns - minute, now_ns + minute, 40):
             b = json.loads(line)
             message = b.get("message", "")
             if b.get("event") == "http_request" or message.startswith("event="):
@@ -259,11 +267,11 @@ class Reporter:
     """알림 하나를 AI로 분석해 Loki에 저장하고 Discord로 보낸다. 감시가 멈추지 않게 따로 돈다."""
     def __init__(self, to_discord=True):
         self.pool = concurrent.futures.ThreadPoolExecutor(4)
-        self.to_discord, self.calls = to_discord, 0
+        self.to_discord, self.calls, self.testing = to_discord, 0, True
 
     def __call__(self, alert):
-        self.calls += 1
-        return self.pool.submit(self.report, alert, self.calls <= AI_MAX_CALLS)
+        self.calls += self.testing
+        return self.pool.submit(self.report, alert, self.testing and self.calls <= AI_MAX_CALLS, self.testing or alert["level"] == "red")
 
     def analyze(self, a, last):
         try:
@@ -274,7 +282,7 @@ class Reporter:
                 raise
             time.sleep(3)
 
-    def report(self, a, use_ai):
+    def report(self, a, use_ai, notify=True):
         ai = None
         try:
             for attempt in range(2 if use_ai else 0):
@@ -288,7 +296,8 @@ class Reporter:
                   "device": device(a["raw"]["ua"]) if a["raw"].get("ua") else "-", "trip": trip[1] if trip else "-", "more": a["more"],
                   **(ai or {"what": a["text"], "why": "AI 분석 없음", "say": "-", "fix": "로그 확인", "basis": "-", "detail": "-"})}
         if self.to_discord:
-            post(render(a, ai))
+            if notify:
+                post(render(a, ai))
             try:
                 save("ai-analysis", [(a["ns"], record)])
             except OSError as e:
@@ -363,6 +372,7 @@ class Watcher:
     def forget(self, before_ns):
         self.seen = {k: t for k, t in self.seen.items() if t >= before_ns}
         self.server = {k: v for k, v in self.server.items() if v[0] >= before_ns}
+        self.minute = collections.Counter({m: c for m, c in self.minute.items() if m * 60 * 10**9 >= before_ns})
 
     def summary(self):
         rows = "\n".join(f"- {t}: {n}건" for t, n in self.apps.most_common(15)) or "- 없음"
@@ -432,6 +442,14 @@ def selftest():
     done = activity(dict(method="POST", path="/api/v1/trips/7/guests", status=409, ua="Billit/1 CFNetwork/3860 Darwin/25.6.0", request_time=0.1))
     assert (done["device"], done["trip"], done["action"], done["result"]) == ("iPhone (iOS 26)", "7", "게스트 추가", "게스트 추가 실패")
     assert device("Billit/1 CFNetwork/1498 Darwin/23.6.0") == "iPhone (iOS 17)" and device("Billit/1 CFNetwork/3896 Darwin/27.0.0") == "iPhone (iOS 27)" and device("okhttp/4.9.3") == "Android"
+    assert device("Billit/1.0.0+ab12cd34 (Android 16; SM-S921N)") == "SM-S921N (Android 16) 앱 1.0.0+ab12cd34"
+    sent = []
+    r = Reporter(to_discord=False)
+    r.report = lambda a, use_ai, notify: sent.append((a["level"], use_ai, notify))
+    for r.testing in (False, True):
+        for level in ("red", "yellow"):
+            r({"level": level}).result()
+    assert sent == [("red", False, True), ("yellow", False, False), ("red", True, True), ("yellow", True, True)]
     w.actions = []
     w.feed(n[0] + 1, "ject-dev-be-1", json.dumps(dict(event="http_request", level="INFO", requestId="r", error_code="TRIP_CAPACITY_FULL", member_id="16")))
     gw("POST", "/api/v1/trip-memberships", 409, gap=5000)
@@ -440,52 +458,83 @@ def selftest():
     print("ok")
 
 
-def main():
-    if "--selftest" in sys.argv:
-        return selftest()
+def update_docs():
     git = ["git", "-C", str(DOCS), "pull", "-q", "--ff-only"] if DOCS.is_dir() else \
         ["git", "clone", "-q", "--depth", "1", "https://github.com/JECT-Study/Billit-5th-Docs.git", str(DOCS)]
     if subprocess.run(git, timeout=60).returncode:
         print("docs: 정책서를 새로 받지 못함", flush=True)
+
+
+def main():
+    if "--selftest" in sys.argv:
+        return selftest()
     if "--replay" in sys.argv:
+        update_docs()
         now, jobs = time.time_ns(), []
-        hours = int(sys.argv[sys.argv.index("--replay") + 1])
+        hours = float(sys.argv[sys.argv.index("--replay") + 1])
         reporter = Reporter(to_discord=False)
+        reporter.testing = "--ai" in sys.argv
         w = Watcher((lambda a: jobs.append(reporter(a))) if "--save" in sys.argv else (lambda a: print(json.dumps(render(a), ensure_ascii=False))))
-        for row in fetch(now - hours * 3600 * 10**9, now):
+        for row in fetch(now - int(hours * 3600) * 10**9, now):
             w.feed(*row)
         if "--save" in sys.argv:
             batch = f"replay-{now // 10**9}"
             save("activity", sorted(w.actions, key=lambda x: x[0]), batch)
             save("ai-analysis", sorted((j.result() for j in jobs), key=lambda x: x[0]), batch)
         return print(w.summary())
-    until = datetime.datetime.fromisoformat(sys.argv[sys.argv.index("--until") + 1]).replace(tzinfo=KST).timestamp()
+    if "--until" in sys.argv:
+        value = sys.argv[sys.argv.index("--until") + 1]
+        until = time.time() if value == "now" else datetime.datetime.fromisoformat(value).replace(tzinfo=KST).timestamp()
+        UNTIL_FILE.write_text(str(int(until)))
+        return print("15초 안에 적용됩니다" if value == "now" else f"{value}까지 테스트 감시")
+    if "--serve" not in sys.argv:
+        sys.exit(__doc__)
+    serve()
+
+
+def read_number(path):
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def serve():
     reporter = Reporter()
-    w, started, fails = Watcher(reporter), time.time_ns() - 15 * 10**9, 0
-    if "--quiet" not in sys.argv:
-        post(f"🟢 **시연 감시 시작** · {datetime.datetime.fromtimestamp(until, KST):%H:%M}까지\n개발 서버 로그에서 오류(🔴)와 설명이 필요한 상황(🟡)을 이 채널로 알립니다.")
-    while time.time() < until:
+    w, now = Watcher(reporter), time.time_ns()
+    started = max(read_number(CURSOR_FILE), now - MAX_CATCH_UP * 10**9) if CURSOR_FILE.exists() else now - 15 * 10**9
+    fails = (now - started) // (POLL * 10**9)  # 꺼져 있던 만큼 첫 조회 범위를 넓힌다
+    failing, day = 0, None
+    reporter.testing = False
+    while True:
+        until = read_number(UNTIL_FILE)
+        if (time.time() < until) != reporter.testing:
+            reporter.testing, reporter.calls = not reporter.testing, 0
+            if reporter.testing:
+                update_docs()
+                day = time.time_ns()
+                post(f"🟢 **테스트 감시 시작** · {datetime.datetime.fromtimestamp(until, KST):%m/%d %H:%M}까지\n개발 서버 로그에서 오류(🔴)와 설명이 필요한 상황(🟡)을 이 채널로 알립니다.")
+            else:
+                count = Watcher(lambda a: None)
+                for row in fetch(day, time.time_ns()):
+                    count.feed(*row)
+                post(count.summary() + f"\n<{GRAFANA}>")
         now = time.time_ns() - 5 * 10**9  # 두 컨테이너의 로그가 모두 도착할 시간을 둔다
         try:
             for row in fetch(max(started, now - (OVERLAP + fails * POLL) * 10**9), now):
                 w.feed(*row)
-            fails = 0
             if w.actions:
                 save("activity", w.actions)
                 w.actions = []
+            fails = failing = 0
+            CURSOR_FILE.write_text(str(now))
             w.forget(now - 2 * OVERLAP * 10**9)
         except (OSError, ValueError, KeyError) as e:
-            fails += 1
+            fails, failing = fails + 1, failing + 1
             print("loki", type(e).__name__, flush=True)
-            if fails == 8:
-                post("🔴 **오류** · 로그를 2분째 못 읽음\n이 동안 시연 알림이 오지 않습니다. 개발 서버를 확인해야 합니다.")
+            if failing == 8:
+                post("🔴 **오류** · 로그를 2분째 못 읽음\n이 동안 앱 활동 알림이 오지 않습니다. 개발 서버를 확인해야 합니다.")
         time.sleep(POLL)
-    reporter.pool.shutdown(wait=True)
-    day = Watcher(lambda a: None)  # 중간에 다시 시작했어도 맞도록 오늘 기록을 처음부터 센다
-    opening = datetime.datetime.now(KST).replace(hour=10, minute=0, second=0, microsecond=0)
-    for row in fetch(int(opening.timestamp()) * 10**9, time.time_ns()):
-        day.feed(*row)
-    post(day.summary() + f"\n<{GRAFANA}>")
 
 
 if __name__ == "__main__":

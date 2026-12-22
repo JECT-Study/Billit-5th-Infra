@@ -116,9 +116,10 @@ dev)
     /opt/ject/oci-cli/bin/pip install -q --upgrade pip oci-cli
   fi
   install -m 0755 "$O/relay/ject-alert-relay" /opt/ject/bin/ject-alert-relay
-  install -m 0644 "$SRC/systemd/ject-alert-relay.service" /etc/systemd/system/
+  install -m 0644 "$SRC/systemd/ject-alert-relay.service" "$SRC/systemd/ject-demo-watch.service" /etc/systemd/system/
   [ -f /etc/ject/alert-relay.env ] || printf 'ALERT_TOPIC_ID=\nRELAY_LISTEN=127.0.0.1:9095\n' > /etc/ject/alert-relay.env
-  systemctl daemon-reload ;;
+  systemctl daemon-reload
+  systemctl enable --now ject-demo-watch.service >/dev/null ;;
 *) echo "unknown role" >&2; exit 2 ;;
 esac
 

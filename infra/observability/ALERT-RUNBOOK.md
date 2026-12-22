@@ -117,19 +117,20 @@ Grafana 「JECT 서버 이상」(`/d/ject-health`, 관리자·BE)은 요청 오�
 
 warn 로그(환율 조회 실패, 영수증 인식 실패 등)는 화면에만 나오고 경보를 보내지 않는다. `release` 환경의 오류도 보내지 않는다.
 
-## 시연·유저테스트 감시
+## 앱 활동 기록과 테스트 감시
 
-사람들이 앱을 써 보는 동안만 개발 VM에서 켠다. 정한 시각이 되면 요약을 보내고 스스로 꺼진다.
+개발 VM의 `ject-demo-watch.service`가 항상 돌면서 앱에서 일어난 동작을 저장하고 오류(🔴)를 Discord로 알린다.
+사람들이 앱을 써 보는 동안에는 끝나는 시각을 정해 테스트 감시를 켠다. 설명이 필요한 상황(🟡)과 AI 분석이 더해지고, 끝나면 요약을 보낸 뒤 평소 상태로 돌아간다.
 
 ```sh
-sudo systemd-run --unit=ject-demo-watch --property=Restart=on-failure --property=MemoryMax=200M --property=CPUQuota=20% \
-  /opt/ject/bin/ject-demo-watch --until 2026-12-19T19:00
-sudo systemctl stop ject-demo-watch                     # 먼저 끄기
-sudo /opt/ject/bin/ject-demo-watch --replay 24 --save   # 감시를 안 켠 지난 24시간을 Grafana에만 채우기
+systemctl status ject-demo-watch                                 # 상시 감시 상태
+sudo /opt/ject/bin/ject-demo-watch --until 2026-12-19T19:00      # 테스트 감시 켜기
+sudo /opt/ject/bin/ject-demo-watch --until now                   # 바로 끝내기
+sudo /opt/ject/bin/ject-demo-watch --replay 24 --save            # 서비스가 50분 넘게 꺼져 있었을 때 지난 24시간 채우기. AI 분석까지 하려면 --ai
 ```
 
-- 오류(🔴)와 설명이 필요한 상황(🟡)을 전용 Discord 웹후크(`/srv/ject/secrets/demo_watch_discord_webhook`)로 보낸다. 서버 경보 채널과 다르다.
-- 문제마다 Claude가 로그로 원인과 할 일을 쓴다(키 `/srv/ject/secrets/demo_watch_anthropic_key`). 판단 기준은 켤 때 `/srv/ject/billit-docs`에 받는 팀 문서 저장소의 정책서·용어집·해당 API 스펙이다. 추정이 섞일 수 있다. 실패하면 정해 둔 설명만 보낸다.
+- 알림은 전용 Discord 웹후크(`/srv/ject/secrets/demo_watch_discord_webhook`)로 보낸다. 서버 경보 채널과 다르다.
+- 테스트 감시 중에는 문제마다 Claude가 로그로 원인과 할 일을 쓴다(키 `/srv/ject/secrets/demo_watch_anthropic_key`). 판단 기준은 켤 때 `/srv/ject/billit-docs`에 받는 팀 문서 저장소의 정책서·용어집·해당 API 스펙이다. 추정이 섞일 수 있다. 실패하면 정해 둔 설명만 보낸다.
 - Grafana 「JECT 앱 활동·문제」(`/d/ject-issues`)에서 AI 설명과 앱 활동 기록을 본다. 두 기록은 Loki에 90일, 원본 로그는 7일 남는다.
 - 개발 서버 전용이다. 운영에 쓰려면 개인정보 정책서의 로그 보관 기간과 국외 전송부터 정한다.
 - 앱이 서버에 요청하지 않고 죽거나 화면이 깨진 문제는 여기에 안 잡힌다. 앱의 Sentry에서 본다(오류 분석에 동의한 사용자만).

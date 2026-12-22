@@ -1,0 +1,15 @@
+[Unit]
+Description=JECT 개발 앱 활동 저장과 오류 알림 (테스트 때는 --until로 자세히)
+After=network-online.target docker.service
+Wants=network-online.target
+ConditionPathExists=/srv/ject/secrets/demo_watch_discord_webhook
+
+[Service]
+ExecStart=/opt/ject/bin/ject-demo-watch --serve
+Restart=always
+RestartSec=10
+MemoryMax=200M
+CPUQuota=20%
+
+[Install]
+WantedBy=multi-user.target
