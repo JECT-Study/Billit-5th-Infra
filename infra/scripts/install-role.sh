@@ -56,28 +56,35 @@ prod-app)
   install_nginx_tools
   install -m 0755 "$SRC/scripts/ject-deploy" "$SRC/scripts/ject-deploy-gate" "$SRC/scripts/ject-deploy-key" /opt/ject/bin/
   install -m 0755 "$SRC/scripts/ject-cert" "$SRC/scripts/ject-domain" /opt/ject/bin/
-  install -m 0644 "$SRC/compose/prod-edge.yaml" "$SRC/compose/prod-app.yaml" /opt/ject/compose/
+  install -m 0644 "$SRC/compose/prod-edge.yaml" "$SRC/compose/prod-app.yaml" "$SRC/compose/prod-wal.yaml" /opt/ject/compose/
+  install -m 0755 "$SRC/scripts/ject-wal-ship" /opt/ject/bin/
+  install -d -m 0700 /srv/ject/wal /srv/ject/wal/sent; install -d -m 0700 -o 999 -g 999 /srv/ject/wal/live
+  install -m 0644 "$SRC/systemd/ject-wal-ship."{service,timer} /etc/systemd/system/
   install -m 0644 "$SRC/systemd/ject-certbot-renew.service" "$SRC/systemd/ject-certbot-renew.timer" /etc/systemd/system/
   docker network inspect ject-prod-net >/dev/null 2>&1 || docker network create ject-prod-net >/dev/null
   install -d /srv/ject/app/nginx/conf.d
   [ -f /srv/ject/app/edge.env ] || printf 'PROD_DOMAIN=\nDEV_DOMAIN=\nDEV_UPSTREAM=\nCERT_NAME=ject\nACME_EMAIL=\n' > /srv/ject/app/edge.env
   systemctl daemon-reload
-  systemctl enable --now ject-certbot-renew.timer >/dev/null ;;
+  systemctl enable --now ject-certbot-renew.timer ject-wal-ship.timer >/dev/null ;;
 prod-data)
   install_access_log_ship
   install -m 0755 "$SRC/scripts/ject-db-person" /opt/ject/bin/
-  install -m 0755 "$SRC/scripts/ject-pg-backup" "$SRC/scripts/ject-pg-restore-test" "$SRC/scripts/ject-pg-restore" /opt/ject/bin/
+  install -m 0755 "$SRC/scripts/ject-pg-backup" "$SRC/scripts/ject-pg-restore-test" "$SRC/scripts/ject-pg-restore" \
+    "$SRC/scripts/ject-wal-setup" "$SRC/scripts/ject-pg-basebackup" "$SRC/scripts/ject-pg-pitr" /opt/ject/bin/
   install -m 0644 "$SRC/compose/prod-data.yaml" /opt/ject/compose/
   install -m 0755 "$SRC/compose/initdb/10-app-role.sh" /opt/ject/compose/initdb/
   install -m 0755 "$SRC/scripts/ject-backup-metrics" /opt/ject/bin/
-  install -m 0644 "$SRC/systemd/ject-pg-backup."{service,timer} "$SRC/systemd/ject-pg-restore-test."{service,timer} "$SRC/systemd/ject-backup-metrics.service" /etc/systemd/system/
+  install -m 0644 "$SRC/systemd/ject-pg-backup."{service,timer} "$SRC/systemd/ject-pg-restore-test."{service,timer} "$SRC/systemd/ject-backup-metrics.service" \
+    "$SRC/systemd/ject-pg-basebackup."{service,timer} "$SRC/systemd/ject-pg-pitr-test."{service,timer} /etc/systemd/system/
   if [ ! -x /opt/ject/oci-cli/bin/oci ]; then
     python3 -m venv /opt/ject/oci-cli
     /opt/ject/oci-cli/bin/pip install -q --upgrade pip oci-cli
   fi
-  [ -f /etc/ject/backup.conf ] || printf 'BUCKET=ject-db-backups\nPREFIX=postgres/prod\nRETAIN=7\n' > /etc/ject/backup.conf
+  [ -f /etc/ject/backup.conf ] || printf 'BUCKET=ject-db-backups\nPREFIX=postgres/prod\n' > /etc/ject/backup.conf
+  # 시점 복구가 만든 백업은 폴더와 결과 기록을 따로 써서 매시 백업의 latest와 경보에 섞이지 않게 한다.
+  printf 'BUCKET=ject-db-backups\nPREFIX=postgres/pitr\nSTATUS_DIR=/srv/ject/backup-status/pitr\n' > /etc/ject/backup-pitr.conf
   systemctl daemon-reload
-  systemctl enable --now ject-pg-backup.timer ject-pg-restore-test.timer >/dev/null
+  systemctl enable --now ject-pg-backup.timer ject-pg-restore-test.timer ject-pg-basebackup.timer ject-pg-pitr-test.timer >/dev/null
   systemctl enable ject-backup-metrics.service >/dev/null
   systemctl start ject-backup-metrics.service ;;
 dev)

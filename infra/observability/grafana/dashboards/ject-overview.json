@@ -1920,28 +1920,385 @@
    "description": "매주 일요일 실행. 8일을 넘으면 경보가 울립니다. 최근 실행은 복원 성공 증거가 아니니 결과와 같이 봅니다."
   },
   {
-   "type": "text",
-   "title": "백업 보관",
+   "type": "stat",
+   "title": "WAL 전송",
    "id": 26,
    "gridPos": {
     "x": 0,
     "y": 37,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "expr": "ject_pg_slot_active{slot=\"ject_wal\"}",
+     "legendFormat": "연결"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "실패",
+         "color": "red",
+         "index": 0
+        },
+        "1": {
+         "text": "성공",
+         "color": "green",
+         "index": 1
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "description": "운영 앱 서버가 운영 DB의 변경 기록을 계속 받고 있는지 봅니다. 5분 넘게 끊기면 경보가 울립니다."
+  },
+  {
+   "type": "stat",
+   "title": "못 보낸 WAL",
+   "id": 27,
+   "gridPos": {
+    "x": 4,
+    "y": 37,
+    "w": 5,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "expr": "ject_pg_slot_retained_bytes{slot=\"ject_wal\"}",
+     "legendFormat": "쌓인 양"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1073741824
+       },
+       {
+        "color": "red",
+        "value": 2147483648
+       }
+      ]
+     },
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "description": "10GB를 넘으면 DB 디스크를 지키려고 WAL 백업이 끊깁니다."
+  },
+  {
+   "type": "stat",
+   "title": "WAL 업로드 후 경과",
+   "id": 28,
+   "gridPos": {
+    "x": 9,
+    "y": 37,
+    "w": 5,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "expr": "time() - ject_wal_ship_last_success_timestamp_seconds",
+     "legendFormat": "경과"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 300
+       },
+       {
+        "color": "red",
+        "value": 900
+       }
+      ]
+     },
+     "unit": "s",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   }
+  },
+  {
+   "type": "stat",
+   "title": "전체 복사본 후 경과",
+   "id": 29,
+   "gridPos": {
+    "x": 14,
+    "y": 37,
+    "w": 5,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "expr": "time() - ject_basebackup_last_success_timestamp_seconds",
+     "legendFormat": "경과"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 93600
+       }
+      ]
+     },
+     "unit": "s",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "description": "매일 04:20 KST에 받습니다."
+  },
+  {
+   "type": "stat",
+   "title": "시점 복구 시험",
+   "id": 30,
+   "gridPos": {
+    "x": 19,
+    "y": 37,
+    "w": 5,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "expr": "ject_pitr_test_last_run_success",
+     "legendFormat": "마지막 결과"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "실패",
+         "color": "red",
+         "index": 0
+        },
+        "1": {
+         "text": "성공",
+         "color": "green",
+         "index": 1
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "description": "매주 일요일 05:50 KST에 두 표식 사이의 시각으로 되돌려 봅니다."
+  },
+  {
+   "type": "text",
+   "title": "백업 보관",
+   "id": 31,
+   "gridPos": {
+    "x": 0,
+    "y": 41,
     "w": 24,
     "h": 3
    },
    "options": {
     "mode": "markdown",
-    "content": "비공개 Object Storage 버킷에 **최근 7일**을 보관하고, 최신 성공본 7개는 항상 남깁니다(그래서 '최대 7일 후 반드시 삭제'는 아닙니다). 실패하면 경보가 울리고, 고친 뒤 `sudo systemctl start ject-pg-backup`으로 다시 실행합니다."
+    "content": "비공개 Object Storage 버킷에 **7일** 동안 보관하고 버킷이 직접 지웁니다. 서버는 백업을 지우지 못합니다. 실패하면 경보가 울리고, 고친 뒤 `sudo systemctl start ject-pg-backup`으로 다시 실행합니다. 되돌리는 절차는 `infra/BACKUP.md`에 있습니다."
    }
   },
   {
    "type": "row",
    "title": "공인 주소 접속 시험·인증서 (개발·모니터링 서버 → NAT → 공인 HTTPS)",
-   "id": 27,
+   "id": 32,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 40,
+    "y": 44,
     "w": 24,
     "h": 1
    },
@@ -1950,10 +2307,10 @@
   {
    "type": "state-timeline",
    "title": "접속 시험 이력",
-   "id": 28,
+   "id": 33,
    "gridPos": {
     "x": 0,
-    "y": 41,
+    "y": 45,
     "w": 12,
     "h": 6
    },
@@ -2068,10 +2425,10 @@
   {
    "type": "timeseries",
    "title": "응답 시간",
-   "id": 29,
+   "id": 34,
    "gridPos": {
     "x": 12,
-    "y": 41,
+    "y": 45,
     "w": 12,
     "h": 6
    },
@@ -2159,10 +2516,10 @@
   {
    "type": "stat",
    "title": "HTTP 상태 코드",
-   "id": 30,
+   "id": 35,
    "gridPos": {
     "x": 0,
-    "y": 47,
+    "y": 51,
     "w": 12,
     "h": 4
    },
@@ -2260,10 +2617,10 @@
   {
    "type": "stat",
    "title": "인증서 남은 기간",
-   "id": 31,
+   "id": 36,
    "gridPos": {
     "x": 12,
-    "y": 47,
+    "y": 51,
     "w": 12,
     "h": 4
    },
@@ -2363,11 +2720,11 @@
   {
    "type": "row",
    "title": "Redis (운영 DB 서버·개발 서버)",
-   "id": 32,
+   "id": 37,
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 51,
+    "y": 55,
     "w": 24,
     "h": 1
    },
@@ -2376,10 +2733,10 @@
   {
    "type": "stat",
    "title": "연결 상태",
-   "id": 33,
+   "id": 38,
    "gridPos": {
     "x": 0,
-    "y": 52,
+    "y": 56,
     "w": 4,
     "h": 4
    },
@@ -2494,10 +2851,10 @@
   {
    "type": "stat",
    "title": "메모리 사용률(상한 대비)",
-   "id": 34,
+   "id": 39,
    "gridPos": {
     "x": 4,
-    "y": 52,
+    "y": 56,
     "w": 5,
     "h": 4
    },
@@ -2598,10 +2955,10 @@
   {
    "type": "stat",
    "title": "저장된 키",
-   "id": 35,
+   "id": 40,
    "gridPos": {
     "x": 9,
-    "y": 52,
+    "y": 56,
     "w": 5,
     "h": 4
    },
@@ -2681,10 +3038,10 @@
   {
    "type": "stat",
    "title": "접속 클라이언트",
-   "id": 36,
+   "id": 41,
    "gridPos": {
     "x": 14,
-    "y": 52,
+    "y": 56,
     "w": 5,
     "h": 4
    },
@@ -2765,10 +3122,10 @@
   {
    "type": "stat",
    "title": "축출된 키(24시간)",
-   "id": 37,
+   "id": 42,
    "gridPos": {
     "x": 19,
-    "y": 52,
+    "y": 56,
     "w": 5,
     "h": 4
    },
@@ -2864,10 +3221,10 @@
   {
    "type": "timeseries",
    "title": "메모리 사용량·상한",
-   "id": 38,
+   "id": 43,
    "gridPos": {
     "x": 0,
-    "y": 56,
+    "y": 60,
     "w": 8,
     "h": 8
    },
@@ -2926,10 +3283,10 @@
   {
    "type": "timeseries",
    "title": "초당 명령 수",
-   "id": 39,
+   "id": 44,
    "gridPos": {
     "x": 8,
-    "y": 56,
+    "y": 60,
     "w": 8,
     "h": 8
    },
@@ -3020,10 +3377,10 @@
   {
    "type": "timeseries",
    "title": "만료·축출 키(5분)",
-   "id": 40,
+   "id": 45,
    "gridPos": {
     "x": 16,
-    "y": 56,
+    "y": 60,
     "w": 8,
     "h": 8
    },
@@ -3082,11 +3439,11 @@
   {
    "type": "row",
    "title": "관측 도구 자체",
-   "id": 41,
+   "id": 46,
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 64,
+    "y": 68,
     "w": 24,
     "h": 1
    },
@@ -3094,10 +3451,10 @@
     {
      "type": "stat",
      "title": "관측 구성요소",
-     "id": 42,
+     "id": 47,
      "gridPos": {
       "x": 0,
-      "y": 65,
+      "y": 69,
       "w": 6,
       "h": 4
      },
@@ -3174,10 +3531,10 @@
     {
      "type": "stat",
      "title": "Prometheus 저장 용량",
-     "id": 43,
+     "id": 48,
      "gridPos": {
       "x": 6,
-      "y": 65,
+      "y": 69,
       "w": 6,
       "h": 4
      },
@@ -3223,10 +3580,10 @@
     {
      "type": "stat",
      "title": "Prometheus 시계열 수",
-     "id": 44,
+     "id": 49,
      "gridPos": {
       "x": 12,
-      "y": 65,
+      "y": 69,
       "w": 6,
       "h": 4
      },
@@ -3269,10 +3626,10 @@
     {
      "type": "stat",
      "title": "수집기 메모리(Alloy)",
-     "id": 45,
+     "id": 50,
      "gridPos": {
       "x": 18,
-      "y": 65,
+      "y": 69,
       "w": 6,
       "h": 4
      },
@@ -3354,10 +3711,10 @@
     {
      "type": "timeseries",
      "title": "메트릭 전송 실패(Alloy → Prometheus)",
-     "id": 46,
+     "id": 51,
      "gridPos": {
       "x": 0,
-      "y": 69,
+      "y": 73,
       "w": 12,
       "h": 8
      },
@@ -3448,10 +3805,10 @@
     {
      "type": "timeseries",
      "title": "로그 전송 폐기(Alloy → Loki)",
-     "id": 47,
+     "id": 52,
      "gridPos": {
       "x": 12,
-      "y": 69,
+      "y": 73,
       "w": 12,
       "h": 8
      },

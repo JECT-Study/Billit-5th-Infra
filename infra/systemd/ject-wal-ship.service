@@ -1,0 +1,10 @@
+[Unit]
+Description=JECT 운영 DB WAL 업로드 (Object Storage)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ject/bin/ject-wal-ship
+Nice=10
+TimeoutStartSec=30min

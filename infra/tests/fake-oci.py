@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """로컬 시험용 OCI CLI 대역. ject-pg-backup / restore-test가 쓰는 os 명령만 디렉터리로 흉내낸다."""
-import json, os, shutil, sys
+import base64, hashlib, json, os, shutil, sys
 ROOT = os.environ.get("FAKE_OCI_ROOT", "/tmp/fake-oci")
 a = [x for x in sys.argv[1:]]
 if "--auth" in a:
@@ -21,7 +21,9 @@ if cmd == "put":
 elif cmd == "head":
     p = os.path.join(base, opt("--name"))
     if not os.path.exists(p): sys.exit("404")
-    print(json.dumps({"content-length": str(os.path.getsize(p))}))
+    print(json.dumps({"content-length": str(os.path.getsize(p)), "content-md5": base64.b64encode(hashlib.md5(open(p, "rb").read()).digest()).decode()}))
+elif cmd == "get":
+    shutil.copyfile(os.path.join(base, opt("--name")), opt("--file"))
 elif cmd == "list":
     pre = opt("--prefix", ""); out = []
     for d, _, fs in os.walk(base):
@@ -29,12 +31,12 @@ elif cmd == "list":
             n = os.path.relpath(os.path.join(d, f), base)
             if n.startswith(pre): out.append({"name": n})
     print(json.dumps({"data": sorted(out, key=lambda x: x["name"])}))
-elif cmd == "bulk-delete":
-    pre = opt("--prefix")
-    shutil.rmtree(os.path.join(base, pre), ignore_errors=True)
 elif cmd == "bulk-download":
     pre = opt("--prefix"); dd = opt("--download-dir")
-    src = os.path.join(base, pre)
-    shutil.copytree(src, os.path.join(dd, pre), dirs_exist_ok=True)
+    for d, _, fs in os.walk(base):
+        for f in fs:
+            n = os.path.relpath(os.path.join(d, f), base)
+            if n.startswith(pre):
+                os.makedirs(os.path.dirname(os.path.join(dd, n)), exist_ok=True); shutil.copyfile(os.path.join(d, f), os.path.join(dd, n))
 else:
     sys.exit("unsupported " + cmd)

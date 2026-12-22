@@ -8,7 +8,7 @@
 # 5) 백업 뒤에 탈퇴한 회원 ID를 출력한다. 복원으로 되살아나므로 다시 지워야 한다.
 set -euo pipefail
 umask 077
-CONF=/etc/ject/backup.conf
+CONF="${JECT_BACKUP_CONF:-/etc/ject/backup.conf}"
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
 BUCKET="${BUCKET:-ject-db-backups}"
@@ -18,7 +18,7 @@ PG_USER="${PG_USER:-ject_admin}"
 APP_DB="${APP_DB:-ject}"
 OCI="${OCI:-/opt/ject/oci-cli/bin/oci}"
 TMP_ROOT="${TMP_ROOT:-/srv/ject/backup-tmp}"
-STATUS_DIR=/srv/ject/backup-status
+STATUS_DIR="${STATUS_DIR:-/srv/ject/backup-status}"
 [ $# -eq 2 ] && [ "$2" = --confirm ] || { echo "사용법: ject-pg-restore <RUN_ID|latest> --confirm" >&2; exit 2; }
 [[ "$APP_DB" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "DB 이름 형식 오류" >&2; exit 2; }
 
@@ -55,7 +55,7 @@ connected() { psqlq postgres "SELECT count(*) FROM pg_stat_activity WHERE datnam
 [ "$(connected)" = 0 ] || { echo "앱이 $APP_DB 에 접속 중입니다. 앱을 먼저 내리세요." >&2; exit 1; }
 
 "$(dirname "$0")/ject-pg-restore-test" "$1"
-RUN_ID="$(python3 -c 'import json;print(json.load(open("/srv/ject/backup-status/restore-last.json"))["run_id"])')"
+RUN_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["run_id"])' "$STATUS_DIR/restore-last.json")"
 [[ "$RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
 
 exec 9>/run/lock/ject-pg-backup.lock
@@ -76,6 +76,8 @@ PY
 )"
 
 [ "$(connected)" = 0 ] || { echo "앱이 다시 접속했습니다. 앱을 먼저 내리세요." >&2; exit 1; }
+# 새로 만든 DB에는 사람 계정의 묶음 역할이 없다. 없으면 권한 복원에서 실패하므로 먼저 만든다. 사람 계정은 ject-db-person으로 다시 만든다.
+psqlq postgres "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ject_person') THEN CREATE ROLE ject_person NOLOGIN; END IF; END \$\$"
 psqlq postgres "ALTER DATABASE $APP_DB RENAME TO $OLD_DB"
 RENAMED=1
 docker exec -i "$PG_CONTAINER" pg_restore -U "$PG_USER" -d template1 --create --exit-on-error < "$D/$FILE"
@@ -87,6 +89,9 @@ RENAMED=0
 
 echo "복원 완료: $RUN_ID → $APP_DB (이전 DB: $OLD_DB)"
 SINCE="${RUN_ID:0:4}-${RUN_ID:4:2}-${RUN_ID:6:2} ${RUN_ID:9:2}:${RUN_ID:11:2}:${RUN_ID:13:2}+00"
+# 시점 복구로 만든 백업은 만든 시각이 아니라 데이터의 기준 시각부터 센다.
+AS_OF="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("as_of", ""))' "$D/MANIFEST.json")"
+[ -z "$AS_OF" ] || SINCE="$(date -u -d "@$AS_OF" '+%F %T+00')"
 if [ "$(psqlq "$OLD_DB" "SELECT to_regclass('public.member') IS NOT NULL")" = t ]; then
   echo "백업 뒤 탈퇴한 회원 ID(다시 탈퇴 처리해야 함): $(psqlq "$OLD_DB" "SELECT coalesce(string_agg(id::text, ',' ORDER BY id), '없음') FROM public.member WHERE withdrawn_at >= '$SINCE'")"
 fi

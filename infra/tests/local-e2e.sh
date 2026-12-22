@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 로컬 통합 시험 (Ubuntu 24.04 ARM64 + Docker 환경, root). 실제 OCI 대신 fake-oci.py를 쓴다.
 # 운영 데이터(prod-data)·운영 앱(prod-app) 역할을 한 호스트에 설치해
-# 백업·보존·복원, 배포·healthcheck·자동 복구·롤백·동시 배포 차단, 영속성을 확인한다.
+# 백업·복원, 배포·healthcheck·자동 복구·롤백·동시 배포 차단, 영속성을 확인한다.
 #   sudo bash infra/tests/local-e2e.sh
 set -euo pipefail
 INFRA="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,9 +24,7 @@ getent group ject-admins >/dev/null || groupadd ject-admins
 echo prod-data > /etc/ject/role
 bash "$INFRA/scripts/install-role.sh" prod-data e2e
 bash "$INFRA/scripts/install-role.sh" prod-app e2e
-# 시험: 날짜 기준 보존을 즉시 확인하려고 보존 일수를 0으로 둔다(최신 성공 7개는 항상 남음)
-printf 'BUCKET=ject-db-backups\nPREFIX=postgres/prod\nRETAIN_DAYS=0\nRETAIN_MIN=7\n' > /etc/ject/backup.conf
-systemctl disable --now ject-pg-backup.timer ject-pg-restore-test.timer ject-certbot-renew.timer >/dev/null 2>&1 || true
+systemctl disable --now ject-pg-backup.timer ject-pg-restore-test.timer ject-pg-basebackup.timer ject-pg-pitr-test.timer ject-wal-ship.timer ject-certbot-renew.timer >/dev/null 2>&1 || true
 printf 'ALLOWED_IMAGE_PREFIX=%s/\nMIN_FREE_PCT=5\nWAIT_TIMEOUT=120\nKEEP_IMAGES=3\nSTANDBY_HOLD=2\n' "$REG" > /etc/ject/deploy.conf
 
 echo "== 운영 데이터 =="
@@ -51,9 +49,9 @@ check "백업 성공 기록" grep -q '"result":"success"' /srv/ject/backup-statu
 check "MANIFEST 업로드" bash -c "ls $FAKE_OCI_ROOT/ject-db-backups/postgres/prod/*/MANIFEST.json"
 check "MANIFEST 행 수 123" bash -c "grep -qE '\"public.trip\" *: *123' \$(ls $FAKE_OCI_ROOT/ject-db-backups/postgres/prod/*/MANIFEST.json | tail -1)"
 check "임시 파일 정리" bash -c "[ -z \"\$(ls -A /srv/ject/backup-tmp)\" ]"
-for n in $(seq 1 8); do sleep 1; /opt/ject/bin/ject-pg-backup >/dev/null; done
+for _ in $(seq 1 8); do sleep 1; /opt/ject/bin/ject-pg-backup >/dev/null; done
 RUNS=$(ls "$FAKE_OCI_ROOT/ject-db-backups/postgres/prod" | wc -l)
-[ "$RUNS" -eq 7 ] && ok "보존: 성공 백업 7개만 유지 ($RUNS)" || bad "보존 개수 $RUNS"
+[ "$RUNS" -eq 9 ] && ok "서버가 백업을 지우지 않음 ($RUNS)" || bad "백업 개수 $RUNS"
 BEFORE=$(ls "$FAKE_OCI_ROOT/ject-db-backups/postgres/prod" | wc -l)
 sleep 1
 if FAKE_OCI_FAIL=put /opt/ject/bin/ject-pg-backup >/dev/null 2>&1; then bad "업로드 실패가 성공으로 보고됨"; else ok "업로드 실패 시 종료 코드 1"; fi
@@ -64,9 +62,7 @@ check "last-success 유지" grep -q '"result":"success"' /srv/ject/backup-status
 sleep 1
 if FAKE_OCI_FAIL=head /opt/ject/bin/ject-pg-backup >/dev/null 2>&1; then bad "검증 실패가 성공으로 보고됨"; else ok "업로드 후 검증 실패 시 종료 코드 1"; fi
 check "검증 실패 실행에는 MANIFEST 없음(성공 표식은 검증 뒤에만)" bash -c "for d in $FAKE_OCI_ROOT/ject-db-backups/postgres/prod/*/; do [ -f \$d/MANIFEST.json ] || exit 0; done; exit 1"
-mkdir -p "$FAKE_OCI_ROOT/ject-db-backups/postgres/prod/20200101T000000Z" && echo x > "$FAKE_OCI_ROOT/ject-db-backups/postgres/prod/20200101T000000Z/db1.dump"
 sleep 1; /opt/ject/bin/ject-pg-backup >/dev/null
-check "오래된 불완전 실행 정리" bash -c "[ ! -d $FAKE_OCI_ROOT/ject-db-backups/postgres/prod/20200101T000000Z ]"
 
 echo "== 복원 시험 =="
 /opt/ject/bin/ject-pg-restore-test latest

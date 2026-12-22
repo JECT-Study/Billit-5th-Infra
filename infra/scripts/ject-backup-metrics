@@ -42,6 +42,16 @@ if rl:
     metric("ject_restore_test_last_run_timestamp_seconds", "마지막 복원 시험 시각", ts(rl))
     metric("ject_restore_test_last_duration_seconds", "마지막 복원 시험 소요 시간", rl.get("duration_s"))
     metric("ject_restore_test_last_run_success", "마지막 복원 시험 결과(1 성공, 0 실패)", 1 if rl.get("result") == "success" else 0)
+bl, bo, pt = load("base-last.json"), load("base-last-success.json"), load("pitr-last.json")
+if bl:
+    metric("ject_basebackup_last_run_success", "마지막 전체 복사본 결과(1 성공, 0 실패)", 1 if bl.get("result") == "success" else 0)
+if bo:
+    metric("ject_basebackup_last_success_timestamp_seconds", "마지막 전체 복사본 성공 시각", ts(bo))
+    metric("ject_basebackup_last_success_bytes", "마지막 전체 복사본 크기", bo.get("bytes"))
+if pt:
+    metric("ject_pitr_test_last_run_timestamp_seconds", "마지막 시점 복구 시험 시각", ts(pt))
+    metric("ject_pitr_test_last_duration_seconds", "마지막 시점 복구 시험 소요 시간", pt.get("duration_s"))
+    metric("ject_pitr_test_last_run_success", "마지막 시점 복구 시험 결과(1 성공, 0 실패)", 1 if pt.get("result") == "success" else 0)
 print("\n".join(out))
 PY
 chmod 0644 "$tmp"

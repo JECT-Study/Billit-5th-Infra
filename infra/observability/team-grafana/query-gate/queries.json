@@ -51,7 +51,12 @@
     "time() - ject_backup_last_success_timestamp_seconds",
     "time() - ject_restore_test_last_run_timestamp_seconds",
     "time() - node_boot_time_seconds",
-    "time() - process_start_time_seconds{job=\"app\", host=~\"$host\"}"
+    "time() - process_start_time_seconds{job=\"app\", host=~\"$host\"}",
+    "ject_pg_slot_active{slot=\"ject_wal\"}",
+    "ject_pg_slot_retained_bytes{slot=\"ject_wal\"}",
+    "time() - ject_wal_ship_last_success_timestamp_seconds",
+    "time() - ject_basebackup_last_success_timestamp_seconds",
+    "ject_pitr_test_last_run_success"
   ],
   "loki": [
     "(sum by(host) (count_over_time({service=\"nginx\", host=~\"$host\"} | json status=\"status\", ua=\"ua\" | __error__=\"\" | ua !~ \"Blackbox Exporter.*\" | status >= 500 [$__auto])) / sum by(host) (count_over_time({service=\"nginx\", host=~\"$host\"} | json ua=\"ua\" | __error__=\"\" | ua !~ \"Blackbox Exporter.*\" [$__auto])))",

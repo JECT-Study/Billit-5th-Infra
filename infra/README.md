@@ -13,8 +13,10 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | `scripts/install-role.sh` | 역할별 스크립트·Compose·systemd 설치 |
 | `scripts/setup-secrets.sh` | 서버 안에서 비밀값 생성(출력 안 함, 덮어쓰지 않음) |
 | `scripts/ject-deploy` | 앱 배포·롤백·상태: flock으로 환경별 순차 배포(최대 600초 대기), digest 고정, 허용 레지스트리, 디스크 확인, healthcheck+readiness+Nginx 경유 확인, 실패 시 이전 이미지 자동 복구, 이력 기록 |
-| `scripts/ject-pg-backup` | 운영 DB 백업(매시 5분) → `ject-db-backups` 버킷, 체크섬·행 수 MANIFEST, 7일 보존(최근 성공 7개는 항상 남김), 실패 시 기존 보존 |
+| `scripts/ject-pg-backup` | 운영 DB 백업(매시 5분) → `ject-db-backups` 버킷, 체크섬·행 수 MANIFEST. 7일 보관은 버킷 수명 주기 규칙이 맡는다 |
 | `scripts/ject-pg-restore-test` | 버킷 백업을 격리 임시 컨테이너(--network none)에 복원해 행 수 비교(매주 일요일) |
+| `scripts/ject-wal-setup`, `compose/prod-wal.yaml`, `scripts/ject-wal-ship` | 운영 DB의 WAL을 운영 앱 VM이 실시간으로 받아 1분마다 버킷에 올린다 |
+| `scripts/ject-pg-basebackup`, `scripts/ject-pg-pitr` | 매일 전체 복사본, 원하는 시각으로 되돌린 DB 만들기와 매주 시험 |
 | `scripts/ject-pg-restore` | 운영 DB를 백업으로 되돌리는 도구. 목표 시간과 절차는 [BACKUP.md](BACKUP.md) |
 | `scripts/ject-cert` | Let's Encrypt 발급·갱신(webroot), 갱신 시에만 Nginx 재적용 |
 | `scripts/ject-domain` | 서비스 주소 확인(`show`)·발급 시험(`check`)·전환(`switch`). 옛 이름은 남긴다 |
@@ -62,7 +64,7 @@ sshd는 키 로그인만, `AllowGroups ject-admins deploy`, `MaxAuthTries 3`.
 6. CI: 환경별 배포 키 공개키를 `ject-deploy-key install <pub> <Bastion 사설 IP>`(운영 앱·개발 VM) → GitHub Environment 비밀값(`github-workflows/README.md`).
 7. 서비스 주소: DNS A 레코드(운영 이름, `dev.` 개발 이름, release 환경이 있으면 `release.` 시험 이름을 모두 운영 앱 공인 IP에 연결) → 운영 앱 VM `sudo ject-domain check <운영 이름>`(스테이징 발급 시험) → 운영 앱 VM `sudo ject-domain switch <운영 이름>` → 개발 VM `sudo ject-domain switch <운영 이름>`.
    새 이름이 대표가 되고 옛 이름은 인증서·Nginx에 남아 옛 주소로 빌드한 앱도 계속 동작한다. 운영 앱 VM은 `edge.env`·인증서·`prod-be-auth.env`의 기준 주소를, 개발 VM은 `dev-be-auth.env`의 기준 주소와 외부 감시 주소(`obs.env`)를 바꾸고 BE를 같은 이미지로 다시 띄운다. 지금 값은 `sudo ject-domain show`.
-8. 백업: `systemctl start ject-pg-backup` → `ject-pg-restore-test latest` 성공 확인.
+8. 백업: `systemctl start ject-pg-backup` → `ject-pg-restore-test latest` 성공 확인. WAL 백업은 [BACKUP.md](BACKUP.md) 「처음 연결할 때」를 따른다.
 
 ## release 환경
 
@@ -117,7 +119,7 @@ sudo ject-release reset                   # 끄고 release 데이터를 지운�
   - 「JECT 앱」: 앱 상태·버전, Nginx 접근 로그 기준 요청·4xx/5xx·p95·많이 들어온 경로, 개발 FE, 운영 스모크 앱, Spring Boot(HTTP·JVM·Hikari). 운영 Spring Boot 지표는 첫 운영 배포 전까지 비어 있다.
   - 「JECT 로그」: 서비스별 줄 수, 오류로 보이는 로그(관측 도구 제외), Nginx 상태 코드, 로그 수준(앱 JSON 로그), 로그 본문, systemd 작업.
   규칙·대시보드는 `observability/grafana/generate.py`로 생성하고, 해당 파일만 백업·교체한 뒤 Grafana를 재시작한다(대시보드만 바꿀 때는 `POST /api/admin/provisioning/dashboards/reload`로 충분). 기존 서버에 `install-role.sh`를 다시 실행하면 선택 수신처·대시보드·Alloy 설정이 지워질 수 있으므로 관측 변경에 사용하지 않는다.
-- 알림 규칙 41개(기본 34개, 선택 7개: Redis 4·개발 FE 1·release 1·팀 Grafana 1). 기본 규칙의 예: 서버 지표 끊김·디스크 80/90%·메모리 15%·CPU 85%, 백업 실패·2시간 30분 성공 없음·복원 시험 실패, 접속 기록 업로드 26시간 성공 없음, 공인 주소 실패·인증서 14일,
+- 알림 규칙 48개(기본 41개, 선택 7개: Redis 4·개발 FE 1·release 1·팀 Grafana 1). 기본 규칙의 예: 서버 지표 끊김·디스크 80/90%·메모리 15%·CPU 85%, 백업 실패·2시간 30분 성공 없음·복원 시험 실패, 접속 기록 업로드 26시간 성공 없음, 공인 주소 실패·인증서 14일,
   앱 지표 끊김·5xx 5%·p95 1초·DB 커넥션 대기·운영 오류 로그, 관측도구 누락·지표 전송 실패·로그 폐기·복원 시험 오래됨. OCI 알람: VM 응답 없음(5분)·메모리 90%(10분).
 - 설치 순서(개발 VM): `setup-secrets.sh obs` → `PROBE_PROD_URL=… PROBE_DEV_URL=… setup-secrets.sh obs-env dev dev <개발 IP>` →
   `/etc/ject/alert-relay.env`에 `ALERT_TOPIC_ID=$(tofu output -raw alert_topic_id)` → `docker compose -p ject-obs -f obs.yaml --env-file /etc/ject/host.env up -d` →

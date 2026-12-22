@@ -1,0 +1,15 @@
+[Unit]
+Description=JECT 운영 PostgreSQL 전체 복사본 (Object Storage)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+# 성공·실패와 관계없이 결과를 지표 파일로 남긴다(Grafana 백업 알림).
+ExecStopPost=/opt/ject/bin/ject-backup-metrics
+Type=oneshot
+ExecStart=/opt/ject/bin/ject-pg-basebackup
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=2h

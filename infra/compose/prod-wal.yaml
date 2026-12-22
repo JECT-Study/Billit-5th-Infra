@@ -1,0 +1,40 @@
+# 운영 앱 VM (ject-prod-app): 운영 DB의 WAL을 계속 받아 둔다. 데이터 VM을 잃어도 최근 몇 초까지 되살리기 위한 것이다.
+# 실행: docker compose -p ject-prod-wal -f prod-wal.yaml --env-file /srv/ject/app/wal.env up -d
+# 다 받은 segment는 ject-wal-ship이 1분마다 버킷으로 올린다. 절차는 infra/BACKUP.md.
+name: ject-prod-wal
+
+services:
+  receiver:
+    image: postgres:17.11-bookworm   # 운영 DB와 같은 버전
+    restart: unless-stopped
+    user: "999:999"
+    mem_limit: 128m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGHOST: ${DATA_HOST:?}
+      PGUSER: ject_wal
+      PGAPPNAME: ject-wal
+      PGCONNECT_TIMEOUT: "10"
+    # DB를 새로 만들면 system identifier가 바뀐다. 옛 DB의 WAL과 섞이지 않게 폴더를 나눈다.
+    # 연결이 끊기면 그 자리에서 다시 붙지 않고 끝낸다(--no-loop). 컨테이너가 다시 켜지면서 id를 새로 읽는다.
+    entrypoint:
+      - bash
+      - -euc
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/wal_password)"
+        id="$$(psql 'dbname=postgres replication=true' -XAtc IDENTIFY_SYSTEM | cut -d'|' -f1)"
+        [[ "$$id" =~ ^[0-9]+$$ ]]
+        mkdir -p "/wal/$$id"
+        exec pg_receivewal -D "/wal/$$id" -S ject_wal --synchronous --no-loop
+    secrets: [wal_password]
+    volumes:
+      - /srv/ject/wal/live:/wal
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+secrets:
+  wal_password:
+    file: /srv/ject/secrets/wal_password

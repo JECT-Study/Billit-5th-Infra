@@ -51,6 +51,21 @@ resource "oci_objectstorage_object_lifecycle_policy" "access_logs" {
   depends_on = [oci_identity_policy.objectstorage_lifecycle]
 }
 
+# 운영 DB 백업(dump, 전체 복사본, WAL)은 개인정보 정책대로 7일 보관한다. 서버에는 삭제 권한이 없다.
+resource "oci_objectstorage_object_lifecycle_policy" "db_backups" {
+  namespace = data.oci_objectstorage_namespace.ns.namespace
+  bucket    = oci_objectstorage_bucket.b["ject-db-backups"].name
+  rules {
+    name        = "delete-after-7-days"
+    action      = "DELETE"
+    is_enabled  = true
+    target      = "objects"
+    time_amount = 7
+    time_unit   = "DAYS"
+  }
+  depends_on = [oci_identity_policy.objectstorage_lifecycle]
+}
+
 # ---- 인스턴스별 동적 그룹 ----------------------------------------------------
 
 resource "oci_identity_dynamic_group" "vm" {
@@ -67,10 +82,11 @@ resource "oci_identity_policy" "instances" {
   name           = "ject-instance-principals"
   description    = "JECT VM별 최소 Object Storage 권한"
   statements = [
-    # 운영 데이터 VM: 백업 버킷에만 생성·목록·읽기·삭제(7일 보존 정리). 덮어쓰기(OBJECT_OVERWRITE)는 없음.
-    # 남은 위험: 데이터 VM이 탈취되면 백업 삭제가 가능하다(보존 정리를 위해 필요한 권한).
+    # 운영 데이터 VM: 백업 버킷에 생성·목록·읽기만. 삭제·덮어쓰기는 없어서 서버가 탈취돼도 지난 백업을 지우지 못한다(7일 보관은 수명 주기 규칙).
     "Allow dynamic-group ${oci_identity_dynamic_group.vm["ject-prod-data"].name} to read buckets in compartment JECT where target.bucket.name = 'ject-db-backups'",
-    "Allow dynamic-group ${oci_identity_dynamic_group.vm["ject-prod-data"].name} to manage objects in compartment JECT where all {target.bucket.name = 'ject-db-backups', any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_INSPECT', request.permission = 'OBJECT_READ', request.permission = 'OBJECT_DELETE'}}",
+    "Allow dynamic-group ${oci_identity_dynamic_group.vm["ject-prod-data"].name} to manage objects in compartment JECT where all {target.bucket.name = 'ject-db-backups', any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_INSPECT', request.permission = 'OBJECT_READ'}}",
+    # 운영 앱 VM: 받은 WAL을 wal/ 아래에 올리기만 한다. 백업은 읽지 못한다.
+    "Allow dynamic-group ${oci_identity_dynamic_group.vm["ject-prod-app"].name} to manage objects in compartment JECT where all {target.bucket.name = 'ject-db-backups', target.object.name = 'wal/*', any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_INSPECT'}}",
     # 운영 VM 2대: 취급자 접속 기록 버킷에 하루치 파일 생성만. 읽기·삭제·덮어쓰기는 없어서 서버가 탈취돼도 지난 기록을 지우거나 바꾸지 못한다.
     "Allow dynamic-group ${oci_identity_dynamic_group.vm["ject-prod-data"].name} to manage objects in compartment JECT where all {target.bucket.name = 'ject-access-logs', any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_INSPECT'}}",
     "Allow dynamic-group ${oci_identity_dynamic_group.vm["ject-prod-app"].name} to manage objects in compartment JECT where all {target.bucket.name = 'ject-access-logs', any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_INSPECT'}}",

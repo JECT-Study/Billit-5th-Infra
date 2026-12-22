@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# 시점 복구: 전체 복사본과 WAL로 원하는 시각의 DB를 격리 임시 컨테이너에 만든다(운영 데이터 VM, root). 운영 DB는 바꾸지 않는다.
+#   ject-pg-pitr "2027-01-05 14:03:00+09" [--look]   그 시각까지. --look은 결과를 psql로 먼저 살펴본다
+#   ject-pg-pitr latest [--system <id>] [--wal-dir <폴더>]
+#        남은 WAL의 끝까지. DB를 새로 만들었으면 --system에 옛 DB의 id를, --wal-dir에 앱 서버에서 가져온 WAL(.partial 포함)을 준다
+#   ject-pg-pitr --test                               매주 시험. 표식 두 개를 쓰고 그 사이 시각으로 되돌려 앞의 것만 남는지 본다
+# 만든 DB는 ject-pg-restore가 읽는 백업으로 버킷의 postgres/pitr/에 올리고, 운영에 넣는 명령을 출력한다. 절차는 infra/BACKUP.md.
+set -euo pipefail
+umask 077
+PITR_CONF=/etc/ject/backup-pitr.conf
+BUCKET="${BUCKET:-ject-db-backups}"
+PG_CONTAINER="${PG_CONTAINER:-ject-prod-data-postgres-1}"
+PG_USER="${PG_USER:-ject_admin}"
+PG_IMAGE="${PG_IMAGE:-postgres:17.11-bookworm}"
+APP_DB="${APP_DB:-ject}"
+OCI="${OCI:-/opt/ject/oci-cli/bin/oci}"
+TMP_ROOT="${TMP_ROOT:-/srv/ject/backup-tmp}"
+STATUS_DIR=/srv/ject/backup-status
+usage() { sed -n '3,7p' "$0" >&2; exit 2; }
+
+TARGET="${1:-}"; [ -n "$TARGET" ] || usage; shift
+TEST=0; LOOK=0; SYS=""; WAL_DIR=""
+[ "$TARGET" != --test ] || TEST=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --look) LOOK=1; shift ;;
+    --system) SYS="${2:?}"; shift 2 ;;
+    --wal-dir) WAL_DIR="${2:?}"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -z "$SYS" ] || [[ "$SYS" =~ ^[0-9]+$ ]] || usage
+[ -z "$WAL_DIR" ] || [ -d "$WAL_DIR" ] || { echo "폴더 없음: $WAL_DIR" >&2; exit 2; }
+AT=""   # 목표 시각(epoch 초). 비어 있으면 끝까지
+if [ "$TEST" = 0 ] && [ "$TARGET" != latest ]; then
+  # 시간대를 빼먹으면 9시간 어긋난 DB가 나오므로 반드시 쓰게 한다.
+  [[ "$TARGET" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}(\+[0-9]{2}|Z)$ ]] || { echo '시각 형식: "YYYY-MM-DD HH:MM:SS+09"' >&2; exit 2; }
+  AT="$(date -d "$TARGET" +%s)"
+  [ "$AT" -lt "$(date +%s)" ] || { echo "아직 오지 않은 시각" >&2; exit 2; }
+fi
+
+START=$(date +%s)
+WORK="$TMP_ROOT/pitr-$$"
+NAME="ject-pitr-$$"
+STAGE=init
+BASE_ID=""
+oci_() { "$OCI" --auth instance_principal "$@"; }
+psqlq() { docker exec "$1" psql -U "$PG_USER" -d postgres -AtqX -v ON_ERROR_STOP=1 -c "$2"; }
+finish() {
+  local rc=$? result=success json
+  [ $rc -eq 0 ] || result=failed
+  docker rm -fv "$NAME" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  json=$(printf '{"run_id":"%s","result":"%s","stage":"%s","duration_s":%d,"time":"%s"}' \
+    "$BASE_ID" "$result" "$STAGE" "$(( $(date +%s) - START ))" "$(date -Iseconds)")
+  install -d -m 0755 "$STATUS_DIR"
+  [ "$TEST" = 0 ] || echo "$json" > "$STATUS_DIR/pitr-last.json"
+  echo "$json" >> "$STATUS_DIR/pitr-history.jsonl"
+  echo "$json"
+  exit $rc
+}
+trap finish EXIT
+exec 8>/run/lock/ject-pg-pitr.lock
+flock -n 8 || { echo "다른 시점 복구가 실행 중" >&2; exit 1; }
+install -d -m 0700 "$WORK" "$WORK/wal"
+NS="$(oci_ os ns get --query data --raw-output)"
+LIVE_SYS="$(psqlq "$PG_CONTAINER" 'SELECT system_identifier FROM pg_control_system()' 2>/dev/null || true)"
+SYS="${SYS:-$LIVE_SYS}"
+[ -n "$SYS" ] || { echo "운영 DB가 꺼져 있습니다. --system에 DB의 id를 주세요(버킷 base/prod/ 아래 폴더 이름)." >&2; exit 1; }
+
+if [ "$TEST" = 1 ]; then
+  STAGE=probe
+  psqlq "$PG_CONTAINER" "CREATE SCHEMA IF NOT EXISTS ject_backup; CREATE TABLE IF NOT EXISTS ject_backup.pitr_probe(label text NOT NULL);
+    TRUNCATE ject_backup.pitr_probe; INSERT INTO ject_backup.pitr_probe VALUES ('before')"
+  sleep 2; AT="$(date +%s)"; sleep 2
+  psqlq "$PG_CONTAINER" "INSERT INTO ject_backup.pitr_probe VALUES ('after')"
+fi
+
+if [ "$SYS" = "$LIVE_SYS" ]; then
+  STAGE=switch-wal
+  # 목표 시각 뒤의 commit이 하나는 있어야 복구가 그 시각에서 멈춘다. 하나 남기고 지금까지의 WAL을 버킷까지 보낸다.
+  psqlq "$PG_CONTAINER" 'SELECT pg_current_xact_id()' >/dev/null
+  SEG="$(psqlq "$PG_CONTAINER" 'SELECT pg_walfile_name(pg_switch_wal())')"
+  echo "WAL $SEG 업로드를 기다립니다(최대 5분)"
+  for i in $(seq 1 60); do   # 5초 간격
+    oci_ os object head -ns "$NS" -bn "$BUCKET" --name "wal/prod/$SYS/$SEG.gz" >/dev/null 2>&1 && break
+    if [ "$i" = 60 ]; then
+      echo "WAL이 버킷에 올라오지 않음. 앱 서버의 ject-wal-ship과 받는 컨테이너를 확인하세요." >&2
+      # 시각을 정했으면 이미 버킷에 있는 WAL로 충분할 수 있다. 모자라면 PostgreSQL이 목표에 닿지 못했다며 실패한다.
+      [ "$TEST" = 0 ] && [ -n "$AT" ] || exit 1
+      echo "버킷에 있는 WAL만으로 계속합니다" >&2
+    fi
+    sleep 5
+  done
+fi
+
+STAGE=select-base
+oci_ os object list -ns "$NS" -bn "$BUCKET" --prefix "base/prod/$SYS/" --all --fields name > "$WORK/base.json"
+while read -r run; do
+  oci_ os object get -ns "$NS" -bn "$BUCKET" --name "base/prod/$SYS/$run/MANIFEST.json" --file "$WORK/MANIFEST.json" >/dev/null 2>&1
+  # 복사가 끝난 시각보다 앞으로는 되돌릴 수 없다.
+  if [ -z "$AT" ] || [ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["ended_at"])' "$WORK/MANIFEST.json")" -le "$AT" ]; then BASE_ID="$run"; break; fi
+done < <(python3 -c 'import json,re,sys
+raw = open(sys.argv[1]).read().strip()
+names = [o["name"] for o in (json.loads(raw).get("data") or [])] if raw else []
+print("\n".join(sorted((n.split("/")[-2] for n in names if re.search(r"/[0-9]{8}T[0-9]{6}Z/MANIFEST\.json$", n)), reverse=True)))' "$WORK/base.json")
+[ -n "$BASE_ID" ] || { echo "그 시각보다 앞선 전체 복사본이 버킷에 없음" >&2; exit 1; }
+echo "전체 복사본: $BASE_ID"
+
+STAGE=download
+oci_ os object bulk-download -ns "$NS" -bn "$BUCKET" --prefix "base/prod/$SYS/$BASE_ID/" --download-dir "$WORK/dl" --overwrite >/dev/null
+oci_ os object list -ns "$NS" -bn "$BUCKET" --prefix "wal/prod/$SYS/" --all --fields name > "$WORK/wal.json"
+# shortcut: 목표 시각 뒤의 WAL도 압축된 채 모두 받는다. 며칠 전으로 되돌릴 때 너무 느려지면 다음 전체 복사본까지만 받는다.
+while read -r prefix; do
+  oci_ os object bulk-download -ns "$NS" -bn "$BUCKET" --prefix "wal/prod/$SYS/$prefix" --download-dir "$WORK/dl" --overwrite >/dev/null
+done < <(python3 -c 'import json,re,sys
+start = json.load(open(sys.argv[1]))["start_segment"]
+raw = open(sys.argv[2]).read().strip()
+names = [o["name"].split("/")[-1][:-3] for o in (json.loads(raw).get("data") or [])] if raw else []
+print("\n".join(sorted({n[:22] for n in names if re.fullmatch("[0-9A-F]{24}", n) and n[:8] == start[:8] and n >= start})))' "$WORK/MANIFEST.json" "$WORK/wal.json")
+
+STAGE=verify
+python3 -I - "$WORK" "$SYS" "$BASE_ID" "$AT" "$WAL_DIR" <<'PY'
+import gzip, hashlib, json, pathlib, re, shutil, sys
+work, system, base_id, at, extra = pathlib.Path(sys.argv[1]), *sys.argv[2:6]
+m = json.loads((work / "MANIFEST.json").read_text())
+base = work / "dl/base/prod" / system / base_id
+assert m["system_identifier"] == system and {f["file"] for f in m["files"]} >= {"base.tar.gz", "pg_wal.tar.gz"}
+for f in m["files"]:
+    assert re.fullmatch(r"[A-Za-z0-9_.]+", f["file"])
+    with (base / f["file"]).open("rb") as s:
+        if hashlib.file_digest(s, "sha256").hexdigest() != f["sha256"]:
+            sys.exit(f"체크섬 불일치: {f['file']}")
+start, size, out, partial = m["start_segment"], 16 * 1024 * 1024, work / "wal", set()
+have = {p.name[:-3]: p for p in (work / "dl/wal/prod" / system).glob("*.gz")}
+for p in pathlib.Path(extra).iterdir() if extra else ():
+    name = p.name.removesuffix(".partial").removesuffix(".gz")
+    if re.fullmatch("[0-9A-F]{24}", name) and name not in have:
+        have[name] = p
+        if p.name.endswith(".partial"):
+            partial.add(name)
+def following(n):
+    v = int(n[8:16], 16) * 256 + int(n[16:], 16) + 1
+    return "%s%08X%08X" % (n[:8], v >> 8, v & 255)
+seg, last = start, None
+while seg in have:
+    p = have.pop(seg)
+    packed = p.name.endswith(".gz")
+    with (gzip.open(p) if packed else p.open("rb")) as s:
+        if sum(len(b) for b in iter(lambda: s.read(1 << 20), b"")) != size:
+            sys.exit(f"WAL 크기 이상: {seg}")
+    shutil.copyfile(p, out / (seg + ".gz" if packed else seg))
+    if seg not in partial:
+        last = seg
+    seg = following(seg)
+later = sorted(n for n in have if n[:8] == start[:8] and n > seg)
+if later:
+    print(f"WAL이 중간에 빠져 있음: {seg} (그 뒤 {len(later)}개는 쓸 수 없음)", file=sys.stderr)
+    if not at:
+        sys.exit(1)
+if last is None:
+    sys.exit(f"이어 붙일 WAL이 없음: {start}")
+(work / "last").write_text(last)
+# 운영 DB와 같은 디스크를 쓴다. 푼 복사본, 복구 중 쌓이는 WAL(max_wal_size 1GB), 여유 3GB가 없으면 시작하지 않는다.
+need = m["unpacked_bytes"] + (4 << 30)
+if shutil.disk_usage(work).free < need:
+    sys.exit(f"디스크 여유가 {need >> 20}MB보다 적음")
+PY
+LAST_SEG="$(cat "$WORK/last")"
+
+STAGE=recover
+B="$WORK/dl/base/prod/$SYS/$BASE_ID"
+install -d -m 0700 "$WORK/data"
+tar -xzf "$B/base.tar.gz" -C "$WORK/data"
+tar -xzf "$B/pg_wal.tar.gz" -C "$WORK/data/pg_wal"
+rm -rf "$WORK/dl"
+touch "$WORK/data/recovery.signal"
+chown -R 999:999 "$WORK/data" "$WORK/wal"
+# 푼 WAL을 한꺼번에 두면 며칠치가 수십 GB라, 압축한 채 두고 읽을 때 하나씩 푼다.
+OPTS=(-c 'restore_command=if [ -f /wal/%f.gz ]; then gunzip -c /wal/%f.gz > "%p"; else cp /wal/%f "%p"; fi' -c recovery_target_action=promote -c hot_standby=off
+      -c archive_timeout=0 -c listen_addresses=localhost -c shared_buffers=128MB -c max_connections=60)
+[ -z "$AT" ] || OPTS+=(-c "recovery_target_time=$(date -u -d "@$AT" '+%F %T+00')")
+docker run -d --name "$NAME" --network none --memory 768m -v "$WORK/data":/var/lib/postgresql/data -v "$WORK/wal":/wal:ro \
+  "$PG_IMAGE" postgres "${OPTS[@]}" >/dev/null
+for i in $(seq 1 1800); do
+  # hot_standby=off라 복구가 끝나야 접속을 받는다.
+  docker exec "$NAME" pg_isready -U "$PG_USER" -d postgres -h 127.0.0.1 -q 2>/dev/null && break
+  if [ "$i" = 1800 ] || [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" != true ]; then
+    docker logs "$NAME" 2>&1 | grep -E 'FATAL|PANIC|recovery|restored log' | tail -5 >&2
+    echo "복구 실패. 목표 시각 뒤의 WAL이 없으면 latest로 실행하세요." >&2; exit 1
+  fi
+  sleep 1
+done
+REPLAYED="$(psqlq "$NAME" 'SELECT pg_last_wal_replay_lsn()' | python3 -c 'h, l = (int(x, 16) for x in input().split("/")); v = (h << 32 | l) - 1; print("%08X%08X" % (v >> 32, (v & 0xFFFFFFFF) >> 24))')"
+if [ -z "$AT" ] && [[ "$REPLAYED" < "${LAST_SEG:8}" ]]; then
+  echo "WAL을 끝까지 읽지 못함: $REPLAYED < ${LAST_SEG:8}" >&2; exit 1
+fi
+LAST_COMMIT="$(psqlq "$NAME" 'SELECT coalesce(extract(epoch FROM pg_last_xact_replay_timestamp())::bigint, 0)')"
+[ "$LAST_COMMIT" != 0 ] || LAST_COMMIT="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["ended_at"])' "$WORK/MANIFEST.json")"
+echo "되돌린 시각: $(TZ=Asia/Seoul date -d "@${AT:-$LAST_COMMIT}" '+%F %T KST') (마지막 반영 $(TZ=Asia/Seoul date -d "@$LAST_COMMIT" '+%F %T KST'))"
+
+if [ "$TEST" = 1 ]; then
+  STAGE=test
+  GOT="$(psqlq "$NAME" "SELECT string_agg(label, ',') FROM ject_backup.pitr_probe")"
+  [ "$GOT" = before ] || { echo "시각이 맞지 않음: $GOT" >&2; exit 1; }
+  # 모든 DB를 처음부터 끝까지 읽어 깨진 곳이 없는지 본다.
+  docker exec "$NAME" sh -c "pg_dumpall -U $PG_USER > /dev/null"
+  STAGE=complete; echo "시점 복구 시험 통과"; exit 0
+fi
+
+[ "$LOOK" = 0 ] || docker exec -it "$NAME" psql -U "$PG_USER" -d "$APP_DB"
+STAGE=export
+# 탈퇴 시각은 commit보다 조금 앞선다. 경계에 걸친 탈퇴 회원을 놓치지 않게 5분 앞을 기준으로 적는다.
+OUT="$(JECT_BACKUP_CONF="$PITR_CONF" PG_CONTAINER="$NAME" AS_OF="$(( ${AT:-$LAST_COMMIT} - 300 ))" "$(dirname "$0")/ject-pg-backup")"
+RUN_ID="$(printf '%s' "$OUT" | tail -n 1 | python3 -c 'import sys,json;print(json.load(sys.stdin)["run_id"])')"
+STAGE=complete
+echo "운영 DB에 넣으려면: sudo JECT_BACKUP_CONF=$PITR_CONF ject-pg-restore $RUN_ID --confirm"

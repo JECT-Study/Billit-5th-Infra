@@ -21,6 +21,8 @@
 | DB 커넥션 대기 | 앱 pool 지표·DB 연결 수·긴 트랜잭션 | 연결 강제 종료·DB 재시작은 별도 승인 |
 | 오류 로그 급증 | 시간대·서비스·오류 유형을 제한해 조회 | 원본 로그를 Discord로 복사하지 않음 |
 | 백업 실패/오래됨 | 운영 데이터 VM의 `/srv/ject/backup-status/last.json`, 백업 unit 로그, 객체 manifest | 성공 파일 존재와 복원 가능성은 별도. 복구 절차는 [BACKUP.md](../BACKUP.md). 오래된 백업 임의 삭제 금지 |
+| WAL 전송 끊김/못 보낸 WAL/업로드 멈춤 | 운영 앱 VM의 `ject-prod-wal-receiver-1` 로그, `journalctl -u ject-wal-ship`, `/srv/ject/wal` 크기 | DB와 앱은 계속 동작한다. 「WAL 백업 끊김」이면 [BACKUP.md](../BACKUP.md) 「WAL이 끊겼을 때」대로 다시 연결하고 전체 복사본을 받는다 |
+| 전체 복사본 오래됨/시점 복구 시험 실패 | 운영 데이터 VM의 `/srv/ject/backup-status/base-last.json`, `pitr-last.json`과 unit 로그 | 고쳐질 때까지 매시 `pg_dump`로만 되돌릴 수 있다(최대 1시간 손실) |
 | 접속 기록 업로드 오래됨 | 해당 운영 서버의 `journalctl -u ject-access-log-ship`, timer, textfile 지표, 버킷의 최신 날짜 | 빠진 날짜는 `ject-access-log-ship <날짜>`로 다시 올림. 올라간 파일은 덮어쓰거나 지우지 않음 |
 | 복원 실행 오래됨/지표 누락 | prod-data의 timer·restore-last.json·textfile 수집 확인. 8일 초과·누락·미래 시각·180초 이상 오래된 표본 감시 | 최근 실행만으로 성공 판정 금지, 운영 DB 복원 금지 |
 | Grafana·개발 서버 응답 없음(`ject-obs-watch`) | 개발 VM 접속, `docker ps`의 `ject-obs-*`, OCI 콘솔 인스턴스 상태 | 이 알림은 Grafana 밖에서 온다. 그동안 다른 Grafana 경보는 오지 않았을 수 있으니 복구 뒤 대시보드로 빈 구간을 확인 |

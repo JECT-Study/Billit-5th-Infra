@@ -5,7 +5,7 @@
 # 결과: /srv/ject/backup-status/restore-history.jsonl, restore-last.json
 set -euo pipefail
 umask 077
-CONF=/etc/ject/backup.conf
+CONF="${JECT_BACKUP_CONF:-/etc/ject/backup.conf}"
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
 BUCKET="${BUCKET:-ject-db-backups}"
@@ -13,7 +13,7 @@ PREFIX="${PREFIX:-postgres/prod}"
 OCI="${OCI:-/opt/ject/oci-cli/bin/oci}"
 TMP_ROOT="${TMP_ROOT:-/srv/ject/backup-tmp}"
 PG_IMAGE="${PG_IMAGE:-postgres:17.11-bookworm}"
-STATUS_DIR=/srv/ject/backup-status
+STATUS_DIR="${STATUS_DIR:-/srv/ject/backup-status}"
 NAME="ject-restore-test-$$"
 TARGET="${1:-latest}"
 START=$(date +%s)

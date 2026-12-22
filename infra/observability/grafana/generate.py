@@ -107,6 +107,45 @@ RULES = {
              '1 - ject_restore_test_last_run_success', "gt", 0, "0s", "critical",
              "주간 백업 복원 시험이 실패했습니다",
              "운영 데이터 VM: sudo cat /srv/ject/backup-status/restore-last.json, journalctl -u ject-pg-restore-test."),
+        # 지표가 없을 때(999)는 그 서버의 지표가 들어올 때만 울린다(서버가 죽은 경우는 「서버 지표 끊김」이 맡는다).
+        rule("ject-wal-receiver-down", "운영 DB WAL 전송 끊김",
+             '(1 - ject_pg_slot_active{job="node",slot="ject_wal"}) or on(host) '
+             '(999 * (last_over_time(up{job="node",host="prod-data"}[2m]) == 1) unless on(host) ject_pg_slot_active{job="node",slot="ject_wal"})',
+             "gt", 0, "5m", "warning",
+             "운영 앱 서버가 운영 DB의 WAL을 5분 넘게 받지 못했습니다",
+             "이 동안 DB 서버를 잃으면 마지막 전송 뒤의 데이터가 사라집니다. DB와 앱은 계속 동작합니다. "
+             "운영 앱 VM: docker logs --tail 20 ject-prod-wal-receiver-1. 절차는 infra/BACKUP.md 「WAL이 끊겼을 때」."),
+        rule("ject-wal-retained", "운영 DB에 못 보낸 WAL 2GB 초과",
+             'ject_pg_slot_retained_bytes{job="node",slot="ject_wal"} / 1073741824', "gt", 2, "1m", "warning",
+             f"운영 DB 서버에 아직 보내지 못한 WAL이 {VAL}GB 쌓였습니다",
+             "10GB를 넘으면 DB 디스크를 지키려고 WAL 백업이 끊깁니다. 받는 쪽(ject-prod-wal-receiver-1)을 먼저 살리세요."),
+        rule("ject-wal-lost", "운영 DB WAL 백업 끊김",
+             'ject_pg_slot_lost{job="node",slot="ject_wal"}', "gt", 0, "0s", "critical",
+             "못 보낸 WAL이 10GB를 넘어 WAL 백업이 끊겼습니다",
+             "새 전체 복사본을 받기 전까지 시점 복구를 할 수 없습니다. infra/BACKUP.md 「WAL이 끊겼을 때」대로 slot을 다시 만들고 전체 복사본을 받으세요."),
+        rule("ject-wal-ship-stale", "WAL 업로드 15분 넘게 성공 없음",
+             '((time() - ject_wal_ship_last_success_timestamp_seconds{job="node"}) / 60) or on(host) '
+             '(999 * (last_over_time(up{job="node",host="prod-app"}[2m]) == 1) unless on(host) ject_wal_ship_last_success_timestamp_seconds{job="node"})',
+             "gt", 15, "0s", "warning",
+             f"마지막 WAL 업로드 성공 후 {VAL}분(999는 지표 없음)",
+             "받은 WAL이 운영 앱 서버에만 있습니다. 운영 앱 VM: journalctl -u ject-wal-ship -n 30."),
+        rule("ject-basebackup-stale", "운영 DB 전체 복사본 26시간 넘게 성공 없음",
+             '((time() - ject_basebackup_last_success_timestamp_seconds{job="node"}) / 3600) or on(host) '
+             '(999 * (last_over_time(up{job="node",host="prod-data"}[2m]) == 1) unless on(host) ject_basebackup_last_success_timestamp_seconds{job="node"})',
+             "gt", 26, "5m", "warning",
+             f"마지막 전체 복사본 성공 후 {VAL}시간(999는 지표 없음)",
+             "시점 복구에 이어 붙일 WAL이 길어져 복구가 느려집니다. 7일을 넘으면 시점 복구를 할 수 없습니다. "
+             "운영 데이터 VM: journalctl -u ject-pg-basebackup, sudo systemctl start ject-pg-basebackup."),
+        rule("ject-pitr-test-failed", "시점 복구 시험 실패",
+             '1 - ject_pitr_test_last_run_success', "gt", 0, "0s", "critical",
+             "주간 시점 복구 시험이 실패했습니다",
+             "운영 데이터 VM: sudo cat /srv/ject/backup-status/pitr-last.json, journalctl -u ject-pg-pitr-test."),
+        rule("ject-pitr-test-stale", "시점 복구 시험 8일 넘게 없음",
+             '((time() - ject_pitr_test_last_run_timestamp_seconds{job="node"}) / 86400) or on(host) '
+             '(999 * (last_over_time(up{job="node",host="prod-data"}[2m]) == 1) unless on(host) ject_pitr_test_last_run_timestamp_seconds{job="node"})',
+             "gt", 8, "5m", "warning",
+             f"마지막 시점 복구 시험 후 {VAL}일(999는 지표 없음)",
+             "매주 일요일 05:50 KST에 돕니다. 운영 데이터 VM: systemctl list-timers ject-pg-pitr-test.timer."),
         rule("ject-dev-pgcron-stale", "개발 DB 가입 중 회원 정리 26시간 넘게 성공 없음",
              'sum(count_over_time({host="dev", project="ject-dev-data", service="postgres"} |= "event=pending_member_expired_deleted" [26h]))',
              "lt", 1, "10m", "warning", "개발 DB pg_cron 작업(delete-expired-pending-members)이 26시간 넘게 성공 로그를 남기지 않았습니다",
@@ -632,10 +671,22 @@ def overview():
     b.stat("복원 시험 후 경과", [q('time() - ject_restore_test_last_run_timestamp_seconds', "경과")], w=4, unit="s", decimals=1,
            field={"thresholds": thresholds((None, GREEN), (8 * 86400, ORANGE))},
            desc="매주 일요일 실행. 8일을 넘으면 경보가 울립니다. 최근 실행은 복원 성공 증거가 아니니 결과와 같이 봅니다.")
-    b.text("백업 보관", "비공개 Object Storage 버킷에 **최근 7일**을 보관하고, 최신 성공본 7개는 항상 남깁니다"
-           "(그래서 '최대 7일 후 반드시 삭제'는 아닙니다). 실패하면 경보가 울리고, 고친 뒤 "
-           "`sudo systemctl start ject-pg-backup`으로 다시 실행합니다.", w=24, h=3)
-
+    b.stat("WAL 전송", [q('ject_pg_slot_active{slot="ject_wal"}', "연결")], w=4,
+           field={"mappings": OKFAIL, "color": {"mode": "thresholds"}, "thresholds": thresholds((None, RED), (1, GREEN))},
+           desc="운영 앱 서버가 운영 DB의 변경 기록을 계속 받고 있는지 봅니다. 5분 넘게 끊기면 경보가 울립니다.")
+    b.stat("못 보낸 WAL", [q('ject_pg_slot_retained_bytes{slot="ject_wal"}', "쌓인 양")], w=5, unit="bytes",
+           field={"thresholds": thresholds((None, GREEN), (1073741824, ORANGE), (2147483648, RED))},
+           desc="10GB를 넘으면 DB 디스크를 지키려고 WAL 백업이 끊깁니다.")
+    b.stat("WAL 업로드 후 경과", [q('time() - ject_wal_ship_last_success_timestamp_seconds', "경과")], w=5, unit="s", decimals=0,
+           field={"thresholds": thresholds((None, GREEN), (300, ORANGE), (900, RED))})
+    b.stat("전체 복사본 후 경과", [q('time() - ject_basebackup_last_success_timestamp_seconds', "경과")], w=5, unit="s", decimals=1,
+           field={"thresholds": thresholds((None, GREEN), (93600, RED))}, desc="매일 04:20 KST에 받습니다.")
+    b.stat("시점 복구 시험", [q('ject_pitr_test_last_run_success', "마지막 결과")], w=5,
+           field={"mappings": OKFAIL, "color": {"mode": "thresholds"}, "thresholds": thresholds((None, RED), (1, GREEN))},
+           desc="매주 일요일 05:50 KST에 두 표식 사이의 시각으로 되돌려 봅니다.")
+    b.text("백업 보관", "비공개 Object Storage 버킷에 **7일** 동안 보관하고 버킷이 직접 지웁니다. 서버는 백업을 지우지 못합니다. "
+           "실패하면 경보가 울리고, 고친 뒤 `sudo systemctl start ject-pg-backup`으로 다시 실행합니다. "
+           "되돌리는 절차는 `infra/BACKUP.md`에 있습니다.", w=24, h=3)
     b.row("공인 주소 접속 시험·인증서 (개발·모니터링 서버 → NAT → 공인 HTTPS)")
     b.panel("state-timeline", "접속 시험 이력", [q('probe_success', "{{target}}")], w=12, h=6,
             options={"showValue": "never", "mergeValues": True, "alignValue": "center", "rowHeight": 0.8,

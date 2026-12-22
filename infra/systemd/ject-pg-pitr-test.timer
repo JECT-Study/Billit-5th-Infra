@@ -1,0 +1,10 @@
+[Unit]
+Description=JECT 시점 복구 시험 (매주 일요일 05:50 KST)
+
+[Timer]
+OnCalendar=Sun *-*-* 05:50:00 Asia/Seoul
+Persistent=true
+Unit=ject-pg-pitr-test.service
+
+[Install]
+WantedBy=timers.target

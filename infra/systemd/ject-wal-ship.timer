@@ -1,0 +1,11 @@
+[Unit]
+Description=JECT 운영 DB WAL 업로드 (1분마다)
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+Unit=ject-wal-ship.service
+
+[Install]
+WantedBy=timers.target

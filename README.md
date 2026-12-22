@@ -37,7 +37,7 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 | CI/CD | GitHub Actions reusable workflow, GHCR, OCI Bastion | 개발 자동 배포, 운영 수동 승격 |
 | 배포 | `ject-deploy`(Bash) | standby를 이용한 rolling update, 자동 복구, rollback |
 | 데이터 | PostgreSQL 17, Redis 7.4 | 운영은 별도 서버의 사설 서브넷 |
-| 백업 | `pg_dump`, OCI Object Storage | 매시 백업, 매주 restore test, RPO 1시간 |
+| 백업 | WAL streaming, `pg_basebackup`, `pg_dump`, OCI Object Storage | PITR, 매주 restore test |
 | Metrics | Node Exporter 1.12.1, Micrometer, Alloy 1.20.1, Prometheus 3.13.4 | 각 서버가 보내는 push 방식(remote write) |
 | Logs | Alloy, Loki 3.7.8 | 수집할 때 민감 정보를 masking |
 | Traces | OpenTelemetry Java agent 2.33.1, Alloy, Tempo 3.1.1 | 앱 코드 수정 없는 auto-instrumentation |
@@ -93,7 +93,7 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 
 | 버킷 | 내용 | 특징 |
 | --- | --- | --- |
-| `ject-db-backups` | 운영 DB 백업 | 운영 데이터 서버만 접근 |
+| `ject-db-backups` | 운영 DB 백업 | 운영 데이터 서버는 올리기와 읽기, 운영 앱 서버는 WAL 올리기만 |
 | `ject-access-logs` | 운영 서버 접속 기록 | 서버는 새 파일 생성만 가능, 365일 뒤 자동 삭제 |
 | `ject-prod-uploads`, `ject-dev-uploads` | 앱 업로드 파일 | 환경별 전용 계정 |
 | `ject-tfstate` | OpenTofu state 사본 | versioning |
@@ -265,8 +265,9 @@ CPU 우선순위를 낮추기 전에는 배포 중 가장 느린 응답이 3.5�
 
 | 상황 | RPO(잃을 수 있는 시간) | RTO(되살리는 시간) |
 | --- | --- | --- |
-| 잘못된 배포나 SQL로 DB가 망가짐 | 1시간 | 1시간 |
-| 운영 데이터 서버를 잃음 | 1시간 | 4시간 |
+| 잘못된 배포나 SQL로 DB가 망가짐 | 사고 직전까지(초 단위) | 1시간 |
+| 운영 데이터 서버를 잃음 | 1분 | 4시간 |
+| 운영 데이터 서버와 앱 서버를 함께 잃음 | 10분 | 4시간 |
 | 춘천 리전 전체 장애 | 보장하지 않음 | 리전이 복구될 때까지 |
 
 ### 흐름
@@ -274,32 +275,31 @@ CPU 우선순위를 낮추기 전에는 배포 중 가장 느린 응답이 3.5�
 ```mermaid
 flowchart TB
     DB[("운영 PostgreSQL")]
-    subgraph backup["매시 5분: ject-pg-backup"]
-        D["같은 스냅샷에서<br/>pg_dump, 행 수 추출"] --> U["업로드 후 크기 비교"] --> M["MANIFEST를 마지막에 올려<br/>성공 표시"]
-    end
+    W["운영 앱 서버<br/>pg_receivewal"]
     BK[("비공개 버킷<br/>7일 보관")]
-    subgraph test["매주 일요일 05:20: ject-pg-restore-test"]
-        T["네트워크를 끊은<br/>임시 DB에 복원"] --> V["체크섬, 테이블별<br/>행 수 비교"]
-    end
-    subgraph restore["사고가 났을 때: ject-pg-restore"]
-        P["격리 복원으로 먼저 검증"] --> K["지금 DB의 이름을 바꿔 보존"] --> R["백업 복원, 행 수 비교"]
+    DB -- "WAL 실시간 전송" --> W
+    W -- "1분마다 압축해 업로드" --> BK
+    DB -- "매일 04:20 전체 복사본" --> BK
+    DB -- "매시 5분 pg_dump" --> BK
+    subgraph restore["사고가 났을 때"]
+        T["ject-pg-pitr<br/>임시 DB를 원하는 시각까지 되돌림"] --> P["ject-pg-restore<br/>격리 복원으로 먼저 검증"] --> K["지금 DB의 이름을 바꿔 보존"] --> R["백업 복원, 행 수 비교"]
         R -- 실패 --> X["원래 DB로 되돌림"]
     end
-    DB --> D
-    M --> BK
     BK --> T
-    BK --> P
+    BK -- "PITR이 안 되면 dump" --> P
     R -- 성공 --> DB
 ```
 
+- **PITR:** 매일 받는 전체 복사본에 WAL을 이어 붙여 원하는 시각의 DB를 만듭니다. 실수로 지운 데이터는 지우기 직전 시각으로 되돌립니다.
+- **서버를 늘리지 않은 이유:** 원래 있던 운영 앱 서버가 WAL을 받습니다. 비동기라 받는 쪽이 멈춰도 DB 저장은 기다리지 않고, 못 보낸 WAL은 10GB까지만 쌓아 DB 디스크를 지킵니다.
 - **Consistency:** dump와 행 수를 같은 snapshot에서 뽑아, 백업 도중 데이터가 바뀌어도 비교가 어긋나지 않습니다.
 - **반쯤 올라간 백업 구분:** 모든 파일의 크기를 확인한 뒤 `MANIFEST.json`을 마지막에 올립니다. 이 파일이 없는 백업은 쓰지 않습니다.
-- **보관:** 7일이 지나면 지웁니다. 7일 안에 성공한 백업이 없어도 최근 성공한 7개는 남깁니다.
-- **Restore test:** 백업 파일이 있다는 것과 복원된다는 것은 다릅니다. 매주 실제로 복원해 역할, 권한, 데이터를 확인합니다.
+- **보관:** 7일이 지나면 버킷의 lifecycle policy가 지웁니다. 서버에는 백업을 지우거나 덮어쓸 권한이 없어, 서버가 침해돼도 지난 백업은 남습니다.
+- **Restore test:** 백업 파일이 있다는 것과 복원된다는 것은 다릅니다. 매주 dump를 실제로 복원해 역할, 권한, 데이터를 확인하고, 표식 두 개를 쓴 뒤 그 사이 시각으로 되돌려 PITR도 확인합니다.
 - **복원 도구의 안전장치:** 지금 DB를 지우지 않고 이름만 바꿔 둡니다. 복원 중 PostgreSQL이 죽어도 원래 DB로 돌아갑니다.
 - **탈퇴 회원:** 복원하면 백업 뒤에 탈퇴한 회원의 정보가 되살아납니다. 복원 도구가 그 회원 ID를 알려 주고, BE가 켜질 때 다시 탈퇴 처리합니다.
 
-실패하면 경보가 오고, 2시간 30분 동안 성공이 없으면 긴급 경보가 옵니다. PITR(WAL archiving)은 DB가 5GB를 넘거나 1시간 손실을 받아들일 수 없게 되면 도입합니다.
+dump가 실패하거나 WAL 전송이 5분 넘게 끊기면 경보가 옵니다. dump가 2시간 30분 동안 성공하지 못하거나 WAL 백업이 완전히 끊기면 긴급 경보가 옵니다.
 
 ### Restore drill 결과(2026-12-22)
 
@@ -309,6 +309,9 @@ flowchart TB
 | 복원 도중 PostgreSQL 강제 종료 | 원래 DB로 자동 복귀 | 20초 |
 | 운영 서버의 버킷 백업, 격리 복원(앱 데이터 없음) | 성공 | 백업 26초, 복원 8초 |
 | 개발 DB(테이블 25개, 4,953행) 복원 | 행 수, 인덱스, 제약, 함수 일치 | 각 1초 |
+| 행을 모두 지운 뒤 지우기 직전 시각으로 PITR(시험용 VM) | 성공, 행 수 일치 | 12초 |
+| DB 서버를 잃은 뒤 새 DB에 마지막 WAL까지 복구(시험용 VM) | 종료 직전 저장한 행까지 남음 | 8초 |
+| 운영 서버의 PITR 시험(앱 데이터 없음) | 성공 | 116초(대부분 WAL 업로드 대기) |
 
 명령과 전체 절차는 [백업과 복구](infra/BACKUP.md)에 있습니다.
 
@@ -390,7 +393,7 @@ Grafana를 둘로 나눴습니다.
 | DB·Redis | 연결 80%, 10분 넘은 트랜잭션, 커넥션 대기, Redis 메모리 80% |
 | 앱 | 5xx 비율 5%, 응답 p95 1초, 오류 로그, 예약 작업 실패, 앱 지표 끊김 |
 | 외부 | 공인 주소 접속 실패, 인증서 14일 이내 만료, Nginx 5xx, 팀 Grafana의 비로그인 차단 실패 |
-| 백업·기록 | 백업 실패, 2시간 30분 동안 성공 없음, 복원 시험 실패·8일 넘게 없음, 접속 기록 업로드 멈춤 |
+| 백업·기록 | 백업 실패, 2시간 30분 동안 성공 없음, WAL 전송·업로드 멈춤, 전체 복사본 26시간 넘게 없음, 복원·PITR 시험 실패·8일 넘게 없음, 접속 기록 업로드 멈춤 |
 | 관측 도구 | 수집 실패, metrics·logs 유실, traces 유실·끊김 |
 
 ### 전달 경로
@@ -407,7 +410,7 @@ Grafana를 둘로 나눴습니다.
 - **최소 인원:** 개인정보가 있는 운영 서버 2대는 BE만, 개발 서버는 BE와 FE가 접속합니다. 계정은 [`ject-user`](infra/scripts/ject-user)로 만들고 잠급니다.
 - **접속 기록:** 운영 서버의 SSH 로그인, `sudo` 명령, 사람이 실행한 SQL을 매일 비공개 버킷에 올려 1년 보관합니다. 서버에는 새 파일을 만드는 권한만 있어 지난 기록을 고치거나 지울 수 없습니다.
 - **비밀값:** 서버 안의 `/srv/ject/secrets`에 두고 저장소, 이미지, 로그에 넣지 않습니다. DB와 Redis 비밀번호는 [`setup-secrets.sh`](infra/scripts/setup-secrets.sh)가 서버에서 만들고 화면에 출력하지 않습니다. 개발과 운영은 값이 다릅니다.
-- **권한 분리:** 서버와 CI 계정은 필요한 버킷과 서버에만 접근합니다. 예를 들어 DB 백업 버킷은 운영 데이터 서버만 쓸 수 있습니다.
+- **권한 분리:** 서버와 CI 계정은 필요한 버킷과 서버에만 접근합니다. 예를 들어 DB 백업은 어느 서버도 지우거나 덮어쓸 수 없고, 읽는 것은 운영 데이터 서버만 합니다.
 - **업데이트:** 보안 업데이트는 자동으로 설치하고 재부팅은 사람이 시각을 정해 합니다.
 - **사고 대응:** 증거 보존, 계정 차단, 세션 종료, 키 교체 순서를 [개인정보 유출 사고 대응](infra/INCIDENT-RUNBOOK.md)에 정리했습니다.
 
@@ -428,7 +431,8 @@ CPU와 메모리 상한을 두고 CPU 우선순위를 개발 앱의 4분의 1로
 
 | 시험 | 확인하는 것 |
 | --- | --- |
-| [`local-e2e.sh`](infra/tests/local-e2e.sh) | 배포, zero-downtime 교체, 자동 복구, rollback, 동시 배포 차단, 백업, 보관, 복원. OCI는 mock(`fake-oci.py`)을 씁니다. |
+| [`local-e2e.sh`](infra/tests/local-e2e.sh) | 배포, zero-downtime 교체, 자동 복구, rollback, 동시 배포 차단, 백업, 복원. OCI는 mock(`fake-oci.py`)을 씁니다. |
+| [`local-wal-e2e.sh`](infra/tests/local-wal-e2e.sh) | WAL 전송과 업로드, PITR. 실수로 지움, DB 서버 유실, 받는 쪽 멈춤, WAL 유실을 재현합니다. |
 | [`local-obs-e2e.sh`](infra/tests/local-obs-e2e.sh) | 지표·로그 전송, 민감 정보 가림, 경보 중계, Swagger 접근 제한 |
 | `test_*.py` | 이미지 허용 범위, 경보 규칙, 복원 비교, 인증서 갱신, Grafana 접근 제한 등 |
 | [`infra-checks`](.github/workflows/infra-checks.yml) | PR과 `main`에서 `test_*.py`, 셸 문법, 워크플로 사본 일치 확인 |
@@ -441,10 +445,11 @@ python3 -B -m unittest discover -s infra/tests -p 'test_*.py'
 # 시험 VM의 /srv/ject, /etc/ject, /opt/ject를 지우므로 실제 서버에서 실행하지 않습니다.
 colima start --cpu 2 --memory 3
 colima ssh -- sudo bash "$PWD/infra/tests/local-e2e.sh"
+colima ssh -- sudo bash "$PWD/infra/tests/local-wal-e2e.sh"
 colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 ```
 
-2026-12-22 배포·백업 통합 시험은 63개 항목을 모두 통과했습니다.
+2026-12-22 배포·백업 통합 시험 62개, WAL·PITR 통합 시험 53개 항목을 모두 통과했습니다.
 
 ## 13. 일반적인 방식과 비교, 한계
 
@@ -457,14 +462,13 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 | 이미지 승격 | Build once, digest 고정 | 같음 | |
 | IaC | Terraform·OpenTofu, remote state | OpenTofu, 로컬 state와 버킷 사본 | 적용하는 사람이 한 명이라 state lock이 필요하지 않습니다. 두 명이 되면 remote backend로 옮깁니다. |
 | Observability | Prometheus, Loki, Tempo, Grafana, OpenTelemetry | 같음 | 운영 서버에 포트를 열지 않으려고 pull 대신 push를 씁니다. |
-| DB 백업 | 관리형 DB, PITR | 매시 `pg_dump`, 매주 restore test | 데이터가 작아 전체 dump가 몇 초에 끝납니다. 대신 최대 1시간을 잃을 수 있습니다. |
+| DB 백업 | 관리형 DB의 PITR, 또는 pgBackRest·WAL-G | PostgreSQL 기본 도구로 만든 PITR, 매시 `pg_dump` | 데이터가 작아 기본 도구로 충분하고, 서버에 버킷의 덮어쓰기·삭제 권한을 주지 않아도 됩니다. |
 | 서버 접속 | VPN 또는 bastion, 개인 키 | 같음 | |
 
 ### 아직 모자란 점
 
 - **SPOF가 있습니다.** 앱 배포는 끊기지 않지만 서버 자체가 멈추면 서비스도 멈춥니다. 자동 failover는 없고, 다시 만드는 목표 시간은 4시간입니다.
 - **관측 도구가 개발 서버에 있습니다.** 개발 서버가 멈추면 그동안의 운영 metrics와 logs가 비고, `ject-obs-watch`와 OCI 알람만 남습니다.
-- **운영 데이터 서버가 자기 백업을 지울 수 있습니다.** 7일 지난 백업을 서버가 직접 지우기 때문입니다. 서버가 침해되면 DB와 백업을 함께 잃을 수 있어, 삭제는 버킷의 lifecycle policy에 맡기고 서버의 삭제 권한을 빼는 것이 다음 순서입니다.
 - **백업이 한 리전에만 있습니다.** 리전 전체 장애에 대비한 사본은 없습니다.
 - **CI가 오래 쓰는 OCI API key로 인증합니다.** 권한은 자기 서버의 Bastion 세션으로 제한했습니다. 요즘은 실행할 때마다 짧은 토큰을 받는 OIDC를 많이 씁니다.
 - **이미지의 취약점을 자동으로 검사하지 않습니다.**

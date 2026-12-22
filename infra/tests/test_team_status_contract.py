@@ -31,8 +31,8 @@ class TeamStatusContract(unittest.TestCase):
             root = Path(tmp)
             MODULE["render"](root)
             for org, names, count in [
-                ("team", {"overview", "app"}, 56),
-                ("be", {"overview", "app", "logs", "issues", "health"}, 92),
+                ("team", {"overview", "app"}, 61),
+                ("be", {"overview", "app", "logs", "issues", "health"}, 97),
             ]:
                 actual = {f.stem.removeprefix("ject-"): read(f) for f in (root / org).glob("*.json")}
                 self.assertEqual(set(actual), names)

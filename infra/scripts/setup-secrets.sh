@@ -6,6 +6,7 @@
 #   sudo setup-secrets.sh obs                               (dev) Grafana 관리자, 수집기 쓰기 비밀번호, obs-gateway 해시
 #   sudo setup-secrets.sh obs-push                          (prod) stdin 한 줄 = dev VM의 obs_push_password
 #   sudo setup-secrets.sh obs-env <host> <env> <DEV_IP>     /etc/ject/obs.env
+#   sudo setup-secrets.sh wal-receiver <DATA_PRIVATE_IP>    (운영 앱) stdin 한 줄 = 데이터 VM의 wal_password
 #   sudo setup-secrets.sh dev-swagger                       (dev) Swagger Basic 인증(사용자 ject)
 # APP_UID: 앱 컨테이너 UID(ject-smoke=65532). 앱 이미지가 바뀌면 맞춘다.
 # 앱(application-dev/prod.yml)은 REDIS_USERNAME·REDIS_PASSWORD·REDIS_SSL_ENABLED를 기본값 없이 읽는다.
@@ -124,6 +125,15 @@ PROBE_PROD_URL=${PROBE_PROD_URL:-}
 PROBE_DEV_URL=${PROBE_DEV_URL:-}
 EOF
   echo "wrote /etc/ject/obs.env" ;;
+wal-receiver)
+  DATA_IP="${2:?DATA_PRIVATE_IP}"
+  read -r WAL_PW || true
+  [ -n "${WAL_PW:-}" ] || { echo "stdin 값 없음" >&2; exit 1; }
+  printf '%s' "$WAL_PW" > "$S/wal_password.new"; chown 999:999 "$S/wal_password.new"; chmod 0400 "$S/wal_password.new"
+  mv "$S/wal_password.new" "$S/wal_password"; echo "wrote wal_password"
+  # 받은 WAL에는 운영 데이터가 들어 있다. 위 폴더는 root만 열 수 있다.
+  install -d -m 0700 /srv/ject/wal /srv/ject/wal/sent; install -d -m 0700 -o 999 -g 999 /srv/ject/wal/live
+  echo "DATA_HOST=$DATA_IP" > /srv/ject/app/wal.env; echo "wrote wal.env" ;;
 dev-swagger)
   mk dev_swagger_password 0
   install -d -m 0755 /srv/ject/dev/nginx/conf.d
@@ -131,5 +141,5 @@ dev-swagger)
   chown 0:101 /srv/ject/dev/nginx/conf.d/swagger.htpasswd.new; chmod 0440 /srv/ject/dev/nginx/conf.d/swagger.htpasswd.new
   mv /srv/ject/dev/nginx/conf.d/swagger.htpasswd.new /srv/ject/dev/nginx/conf.d/swagger.htpasswd
   echo "wrote swagger.htpasswd (사용자 ject, 비밀번호: sudo cat $S/dev_swagger_password)" ;;
-*) echo "usage: setup-secrets.sh prod-data|dev|prod-app-env <ip>|dev-app-env|obs|obs-push|obs-env <host> <env> <dev-ip>|dev-swagger" >&2; exit 2 ;;
+*) echo "usage: setup-secrets.sh prod-data|dev|prod-app-env <ip>|dev-app-env|obs|obs-push|obs-env <host> <env> <dev-ip>|wal-receiver <data-ip>|dev-swagger" >&2; exit 2 ;;
 esac

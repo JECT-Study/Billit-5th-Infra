@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# 운영 PostgreSQL 전체 복사본(pg_basebackup) → 비공개 버킷(ject-db-backups)의 base/prod/<system id>/<run_id>/. 매일 한 번, root.
+# 시점 복구(ject-pg-pitr)는 이 복사본에 그 뒤의 WAL을 이어 붙인다. MANIFEST.json은 모두 올린 뒤 마지막에 올린다.
+# 결과: /srv/ject/backup-status/base-last.json, base-last-success.json. 실패하면 exit 1.
+set -euo pipefail
+umask 077
+BUCKET="${BUCKET:-ject-db-backups}"
+PG_CONTAINER="${PG_CONTAINER:-ject-prod-data-postgres-1}"
+PG_USER="${PG_USER:-ject_admin}"
+OCI="${OCI:-/opt/ject/oci-cli/bin/oci}"
+TMP_ROOT="${TMP_ROOT:-/srv/ject/backup-tmp}"
+STATUS_DIR=/srv/ject/backup-status
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+WORK="$TMP_ROOT/base-$RUN_ID"
+START=$(date +%s)
+STAGE=init
+BYTES=0
+oci_() { "$OCI" --auth instance_principal "$@"; }
+finish() {
+  local rc=$? result=success json
+  [ $rc -eq 0 ] || result=failed
+  rm -rf "$WORK"
+  json=$(printf '{"run_id":"%s","result":"%s","stage":"%s","duration_s":%d,"bytes":%s,"time":"%s"}' \
+    "$RUN_ID" "$result" "$STAGE" "$(( $(date +%s) - START ))" "$BYTES" "$(date -Iseconds)")
+  install -d -m 0755 "$STATUS_DIR"
+  [ "$result" = success ] && echo "$json" > "$STATUS_DIR/base-last-success.json"
+  echo "$json" > "$STATUS_DIR/base-last.json"
+  echo "$json"
+  exit $rc
+}
+trap finish EXIT
+
+STAGE=lock
+exec 9>/run/lock/ject-pg-backup.lock
+flock -w 3600 9 || { echo "다른 백업/복원이 1시간 넘게 실행 중" >&2; exit 1; }
+psqlq() { docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -AtqX -v ON_ERROR_STOP=1 -c "$1"; }
+SYS="$(psqlq 'SELECT system_identifier FROM pg_control_system()')"
+NS="$(oci_ os ns get --query data --raw-output)"
+
+STAGE=space   # DB와 같은 디스크를 쓰므로 모자라면 시작하지 않는다.
+NEED="$(psqlq 'SELECT (sum(pg_database_size(oid)) / 1048576)::bigint + 2048 FROM pg_database')"
+install -d -m 0700 "$WORK"; install -d -m 0700 -o 999 -g 999 "$WORK/out"
+[ "$(df -Pm "$WORK" | awk 'NR==2{print $4}')" -gt "$NEED" ] || { echo "디스크 여유가 ${NEED}MB보다 적음" >&2; exit 1; }
+
+STAGE=basebackup
+docker run --rm --network "container:$PG_CONTAINER" --user 999:999 --memory 256m --entrypoint pg_basebackup -v "$WORK/out":/out \
+  "$(docker inspect -f '{{.Config.Image}}' "$PG_CONTAINER")" \
+  -h 127.0.0.1 -U "$PG_USER" -D /out -Ft -z -X stream -c fast -l "ject-$RUN_ID"
+python3 -I - "$WORK/out" "$RUN_ID" "$SYS" "$(date +%s)" <<'PY'
+import hashlib, json, pathlib, sys
+d, run_id, system, ended = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4])
+bm = json.loads((d / "backup_manifest").read_text())
+r = bm["WAL-Ranges"][0]
+hi, lo = (int(x, 16) for x in r["Start-LSN"].split("/"))
+def sha(p):
+    with p.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+files = [{"file": p.name, "sha256": sha(p), "bytes": p.stat().st_size} for p in sorted(d.iterdir())]
+(d.parent / "MANIFEST.json").write_text(json.dumps({
+    "run_id": run_id, "system_identifier": system, "ended_at": ended,
+    "unpacked_bytes": sum(f["Size"] for f in bm["Files"]), "start_segment": "%08X%08X%08X" % (r["Timeline"], hi, lo >> 24), "files": files}, indent=1))
+PY
+BYTES=$(du -sb "$WORK/out" | cut -f1)
+
+STAGE=upload
+P="base/prod/$SYS/$RUN_ID"
+for f in "$WORK"/out/*; do
+  oci_ os object put -ns "$NS" -bn "$BUCKET" --name "$P/$(basename "$f")" --file "$f" --no-overwrite --no-multipart >/dev/null
+  remote=$(oci_ os object head -ns "$NS" -bn "$BUCKET" --name "$P/$(basename "$f")" | python3 -c 'import sys,json;print(json.load(sys.stdin)["content-length"])')
+  [ "$remote" = "$(stat -c %s "$f")" ] || { echo "원격 크기 불일치: $(basename "$f")" >&2; exit 1; }
+done
+oci_ os object put -ns "$NS" -bn "$BUCKET" --name "$P/MANIFEST.json" --file "$WORK/MANIFEST.json" --no-overwrite --no-multipart >/dev/null
+STAGE=complete
