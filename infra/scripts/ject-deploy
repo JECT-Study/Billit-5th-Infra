@@ -4,7 +4,7 @@
 #       registry-user를 주면 stdin의 토큰으로 이번 pull만 로그인한다(서버에 레지스트리 로그인을 남기지 않음)
 #   ject-deploy rollback <prod|dev> <be|fe> [actor]      직전 성공 이미지로
 #   ject-deploy status   <prod|dev>
-# be는 새 이미지의 예비 앱(be-standby)을 먼저 띄워 요청을 받게 한 뒤 교체한다(배포 중 502 없음, deploy.conf ZERO_DOWNTIME=0이면 끔).
+# be·fe는 새 이미지의 예비 앱(be-standby·fe-standby)을 먼저 띄워 요청을 받게 한 뒤 교체한다(배포 중 502 없음, deploy.conf ZERO_DOWNTIME=0이면 끔).
 # 같은 환경 동시 배포는 막고(flock), digest 고정 이미지만 받는다. 올린 뒤 healthcheck + /readyz가 안 되면
 # 이전 이미지로 되돌린다. 기록은 deploy-history.jsonl. DB/Redis/nginx는 건드리지 않는다.
 set -euo pipefail
@@ -130,49 +130,51 @@ running_image() {   # service: 지금 떠 있는 컨테이너의 이미지 참�
   [ -n "$cid" ] && docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || true
 }
 
-be_healthy() {
-  local cid; cid="$(compose ps -q be 2>/dev/null | head -1)"
+svc_healthy() {   # service
+  local cid; cid="$(compose ps -q "$1" 2>/dev/null | head -1)"
   [ -n "$cid" ] && [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)" = healthy ]
 }
 
-standby_down() { compose --profile standby rm -sf be-standby >/dev/null 2>&1 || true; }
+standby_down() { compose --profile standby rm -sf "$1-standby" >/dev/null 2>&1 || true; }   # service
 
-# 예비 앱을 새 이미지로 띄워 준비될 때까지 기다린다. 실패하면 지우고 1을 돌려준다(운영 중인 be는 건드리지 않음).
-standby_up() {   # image
-  local cid ok=0
-  standby_down
-  JECT_BE_STANDBY_IMAGE="$1" compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" be-standby \
-    || { log "예비 앱 기동 실패"; standby_down; return 1; }
-  cid="$(JECT_BE_STANDBY_IMAGE="$1" compose --profile standby ps -q be-standby | head -1)"
+# 예비 앱을 새 이미지로 띄워 준비될 때까지 기다린다. 실패하면 지우고 1을 돌려준다(운영 중인 앱은 건드리지 않음).
+standby_up() {   # service image
+  local svc="$1" cid ok=0 target
+  case "$svc" in be) target=8080/readyz ;; fe) target=3000/healthz ;; *) return 1 ;; esac
+  local -x "JECT_${svc^^}_STANDBY_IMAGE=$2"
+  standby_down "$svc"
+  compose --profile standby up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$svc-standby" \
+    || { log "예비 앱 기동 실패"; standby_down "$svc"; return 1; }
+  cid="$(compose --profile standby ps -q "$svc-standby" | head -1)"
   for _ in $(seq 1 30); do
-    if docker exec "$GATEWAY" wget -q -T 3 -O /dev/null "http://$(docker inspect -f '{{.Name}}' "$cid" | tr -d /):8080/readyz"; then ok=1; break; fi
+    if docker exec "$GATEWAY" wget -q -T 3 -O /dev/null "http://$(docker inspect -f '{{.Name}}' "$cid" | tr -d /):$target"; then ok=1; break; fi
     sleep 2
   done
-  [ "$ok" = 1 ] || { log "예비 앱 readiness 실패"; standby_down; return 1; }
+  [ "$ok" = 1 ] || { log "예비 앱 readiness 실패"; standby_down "$svc"; return 1; }
 }
 
 switch_to() {   # service var image [recover]
   local rc=0
-  # 예비 앱 단계에서 실패한 뒤의 복구면 be는 이전 이미지로 정상 동작 중이다. 다시 띄우지 않는다.
+  # 예비 앱 단계에서 실패한 뒤의 복구면 앱은 이전 이미지로 정상 동작 중이다. 다시 띄우지 않는다.
   # 일반 배포는 같은 이미지라도 다시 띄운다(환경변수·compose 변경 반영).
-  if [ "${4:-}" = recover ] && [ "$1" = be ] && [ "$(running_image be)" = "$3" ] && be_healthy; then
+  if [ "${4:-}" = recover ] && [ "$(running_image "$1")" = "$3" ] && svc_healthy "$1"; then
     set_release "$2" "$3" || return 1
     ready_checks "$1"; return
   fi
-  # 무중단 교체: be가 정상일 때만 예비 앱을 먼저 띄운다. be가 죽어 있으면(첫 배포·복구) 바로 교체한다.
-  # Nginx는 `be` 이름의 주소를 10초 동안 기억한다(nginx.conf resolver valid=10s). 새로 뜬 컨테이너를 알기 전에
+  # 무중단 교체: 앱이 정상일 때만 예비 앱을 먼저 띄운다. 앱이 죽어 있으면(첫 배포·복구) 바로 교체한다.
+  # Nginx는 `be`·`fe` 이름의 주소를 10초 동안 기억한다(nginx.conf resolver valid=10s). 새로 뜬 컨테이너를 알기 전에
   # 기존 컨테이너를 내리면 그 사이 요청이 502가 되므로, 띄운 뒤와 내리기 전에 DNS_SETTLE초를 기다린다.
   local standby=0
-  if [ "$1" = be ] && [ "${ZERO_DOWNTIME:-1}" = 1 ] && be_healthy; then
-    standby_up "$3" || return 1
+  if [ "${ZERO_DOWNTIME:-1}" = 1 ] && svc_healthy "$1"; then
+    standby_up "$1" "$3" || return 1
     standby=1; sleep "$DNS_SETTLE"
   fi
-  set_release "$2" "$3" || { standby_down; return 1; }
+  set_release "$2" "$3" || { standby_down "$1"; return 1; }
   compose up -d --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" "$1" && ready_checks "$1" || rc=1
   if [ "$standby" = 1 ]; then
     # 방금 뜬 앱은 첫 요청들이 느리다. 예비 앱과 요청을 나눠 받게 잠시 함께 둔다.
     [ "$rc" = 0 ] && sleep "$STANDBY_HOLD"
-    standby_down
+    standby_down "$1"
   fi
   return "$rc"
 }

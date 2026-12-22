@@ -57,6 +57,8 @@ services:
     environment:
       APP_ENV: dev
       SPRING_PROFILES_ACTIVE: dev
+      # 본 앱과 함께 뜨는 동안 예약 작업이 두 번 돌지 않게 예비 앱에서는 끈다.
+      APP_SCHEDULING_ENABLED: "false"
       PORT: "8080"
       TZ: Asia/Seoul
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError"
@@ -79,6 +81,22 @@ services:
       SITE_URL: https://dev.billit.kr
       PORT: "3000"
     networks: [ject-dev-net]
+    logging: *logging
+
+  # 무중단 배포용 예비 웹. 배포 때만 뜬다(ject-deploy). 같은 이름(fe)으로도 불려 Nginx가 요청을 나눠 보낸다.
+  fe-standby:
+    image: ${JECT_FE_STANDBY_IMAGE:-busybox:stable}
+    profiles: [standby]
+    restart: "no"
+    mem_limit: 384m
+    cpus: 0.20
+    environment:
+      NODE_ENV: production
+      SITE_URL: https://dev.billit.kr
+      PORT: "3000"
+    networks:
+      ject-dev-net:
+        aliases: [fe]
     logging: *logging
 
 secrets:
