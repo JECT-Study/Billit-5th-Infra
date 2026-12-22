@@ -34,7 +34,7 @@
 
 ## 알림 경로와 사각지대
 
-- 실제 적용 확인: Grafana 13.2.4, 기본20개와 선택 FE1개·Redis4개로 규칙25개, 이메일 relay·Discord receiver2개. 각 운영 규칙 자체의 실장애 발동 시험까지 완료한 것은 아니다.
+- 실제 적용 확인: Grafana 13.2.4, 기본 34개와 선택 7개(Redis 4·개발 FE 1·release 1·팀 Grafana 1)로 규칙 41개(2026-12-22 확인), 이메일 relay·Discord receiver2개. 각 운영 규칙 자체의 실장애 발동 시험까지 완료한 것은 아니다.
 - 기존 경로는 Grafana → 개발 VM relay → OCI Notifications → 이메일이다.
 - Discord 공식 integration을 병행한다. 11/07 별도 합성규칙의 발생·복구 메시지를 팀 서버상태 채널에서 모두 확인하고 임시규칙은 제거했다. 메시지의 localhost Grafana 링크는 관리자 SSH 터널을 연 상태에서 사용한다.
 - 개발 VM/Grafana가 멈추면 위 경로가 멈춘다. OCI 직접 VM 알람 → ACTIVE 이메일 구독이 별도 경로다.
