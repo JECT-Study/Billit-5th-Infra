@@ -61,7 +61,7 @@
 <text x="774.0" y="361.0" font-size="14" fill="#475569" text-anchor="middle">활동 기록 90일</text>
 <rect x="682" y="513" width="184" height="90" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="774.0" y="544.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">Tempo</text>
-<text x="774.0" y="564.0" font-size="14" fill="#475569" text-anchor="middle">추적 72시간</text>
+<text x="774.0" y="564.0" font-size="14" fill="#475569" text-anchor="middle">추적 7일</text>
 <text x="774.0" y="584.0" font-size="14" fill="#475569" text-anchor="middle">최대 1GiB</text>
 <rect x="952" y="120" width="192" height="104" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
 <text x="1048.0" y="158.0" font-size="16" fill="#0f172a" text-anchor="middle" font-weight="700">관리자 Grafana</text>
