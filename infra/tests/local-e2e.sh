@@ -83,8 +83,7 @@ echo "$OUT" | tail -n 3
 check "사고 전 행 수로 복구" bash -c "[ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d ject -Atqc 'select count(*) from trip') = 123 ]"
 check "DB 소유자와 권한 유지" [ "$(Q postgres "SELECT datdba::regrole || datacl::text FROM pg_database WHERE datname='ject'")" = "$ACL" ]
 check "앱 역할로 다시 쓰기" docker run --rm --network host -e PGPASSWORD="$APP_PW" postgres:17.11-bookworm psql -h "$HOST_IP" -U ject_app -d ject -v ON_ERROR_STOP=1 -c "UPDATE trip SET name=name"
-check "백업 뒤 탈퇴한 회원만 출력" bash -c "echo '$OUT' | grep -qx 'REWITHDRAW_MEMBER_IDS=2'"
-check "복원을 마친 시각 출력" bash -c "echo '$OUT' | grep -qE '^REWITHDRAW_RESTORED_AT=[0-9T:-]+Z$'"
+check "백업 뒤 탈퇴한 회원만 출력" bash -c "echo '$OUT' | grep -qE '^REWITHDRAW_MEMBER_IDS=2@[0-9T:-]+Z$'"
 check "이전 DB 보존" bash -c "[ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d postgres -Atqc \"select count(*) from pg_database where datname like 'ject_before_%'\") = 1 ]"
 # 격리 검증은 통과하지만 운영에는 없는 역할이 소유한 테이블이면 이름을 바꾼 뒤에 실패한다. 원래 DB로 돌아와야 한다.
 Q ject "CREATE ROLE e2e_gone; CREATE TABLE gone(id int); ALTER TABLE gone OWNER TO e2e_gone"
@@ -181,7 +180,7 @@ check "잠금 시간 초과 시 현재 버전 유지" bash -c "curl -fsS http://
 if /opt/ject/bin/ject-deploy deploy prod be "$REG/ject/smoke:v3" e2e 2>/dev/null; then bad "digest 없는 참조 허용"; else ok "digest 없는 이미지 거부"; fi
 if /opt/ject/bin/ject-deploy deploy prod be "docker.io/library/nginx@sha256:$(printf '0%.0s' $(seq 64))" e2e 2>/dev/null; then bad "허용 외 레지스트리 허용"; else ok "허용 외 레지스트리 거부"; fi
 check "Nginx 재시작 없음(배포 중)" bash -c "[ \$(docker inspect -f '{{.RestartCount}}' ject-edge-nginx-1) = 0 ]"
-check "로그 순환 설정" bash -c "docker inspect -f '{{.HostConfig.LogConfig.Config}}' ject-prod-be-1 | grep -q max-size:10m"
+check "서비스 컨테이너 로그는 journald에 저장" bash -c "docker inspect -f '{{.HostConfig.LogConfig.Type}}' ject-prod-be-1 | grep -qx journald"
 check "접근 로그에 쿼리 문자열 없음" bash -c "curl -s 'http://127.0.0.1/readyz?token=SECRET123' >/dev/null; sleep 1; ! docker logs ject-edge-nginx-1 2>&1 | grep '^{' | grep -q SECRET123"
 
 echo

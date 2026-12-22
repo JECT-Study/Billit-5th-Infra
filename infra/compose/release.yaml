@@ -7,8 +7,8 @@
 name: ject-release
 
 x-logging: &logging
-  driver: json-file
-  options: { max-size: "10m", max-file: "3" }
+  driver: journald
+  options: { tag: "ject-container.{{.Name}}" }
 
 services:
   release-db:

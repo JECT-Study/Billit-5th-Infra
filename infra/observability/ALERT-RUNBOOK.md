@@ -5,7 +5,7 @@
 ## 알림을 받으면
 
 1. 발생/복구, 대상 환경·호스트, 시작 시각, 지속시간을 확인한다. 미수집을 정상이나 사용량 0으로 해석하지 않는다.
-2. Grafana는 관리자 SSH 터널로만 접속한다. 접근 절차는 `infra/README.md`를 따른다. 공유 알림에 비밀번호·토큰·사용자 자료·원본 로그를 붙이지 않는다.
+2. 팀은 `https://grafana.billit.kr`(`admin`)로, 관리자 Grafana는 SSH 터널로 접속한다. 접근 절차는 `infra/README.md`를 따른다. 공유 알림에 비밀번호·토큰·사용자 자료·원본 로그를 붙이지 않는다.
 3. 아래 읽기 전용 확인부터 한다. 변경은 대상·영향·복구 경로를 정한 뒤 진행한다. 앱 코드 변경·운영 배포·삭제를 알림 수신만으로 승인된 것으로 해석하지 않는다.
 4. 복구는 동일 지표 회복, 해당 기능의 실제 동작, 복구 알림 수신을 각각 확인한다. VM Running이나 컨테이너 healthy만으로 업무 복구라고 쓰지 않는다.
 
@@ -17,7 +17,12 @@
 | 디스크 80%/90% | `df -h`, `docker system df`, 승인된 JECT 데이터 경로의 사용량 | 자동 prune·DB/백업 삭제 금지. 실행·롤백 이미지 보존 |
 | 가용 메모리/CPU | `free -m`, `docker stats --no-stream`, 최근 배포·백업 시각 | 회수 방지 목적의 부하를 만들지 않음 |
 | 앱 지표 끊김 | 앱 컨테이너·metrics endpoint·수집 인증과 경로 | 현재 스모크 앱 지표와 실제 Billit 업무 지표 구분 |
-| HTTP 5xx/응답 지연 | 요청량과 오류량, 성공/실패 응답시간, 최근 배포·의존성 | 소량 트래픽 비율만으로 전체 장애 단정 금지 |
+| HTTP 5xx/Nginx 5xx/응답 지연 | 요청량과 오류량, 성공/실패 응답시간, 최근 배포·의존성 | 소량 트래픽 비율만으로 전체 장애 단정 금지 |
+| 컨테이너 재시작/메모리/상태 검사 실패 | 해당 VM의 `sudo docker ps`, `sudo docker logs --tail 100 <이름>`, `sudo docker stats --no-stream`, 커널의 메모리 부족 기록 | 재시작 전에 로그를 남긴다. 메모리 상한 변경은 서버 전체 여유를 보고 정함 |
+| 컨테이너·DB 지표 멈춤, DB 지표 조회 실패 | `systemctl status ject-host-metrics.timer`, `journalctl -u ject-host-metrics`, DB 컨테이너 상태 | 지표만 멈췄는지 DB가 멈췄는지 먼저 구분 |
+| DB 연결 80%/긴 트랜잭션 | `pg_stat_activity`에서 상태·시작 시각·대기 이유 | 연결 강제 종료·DB 재시작은 별도 승인 |
+| 추적 유실/끊김 | 개발 VM의 `docker compose -p ject-otel ps`, `journalctl -u ject-otel` | 추적이 없어도 앱은 동작한다. 앱을 재시작하지 않음 |
+| 개발 DB 가입 중 회원 정리 오래됨 | `infra/README.md`의 개발 DB pg_cron 설명과 `cron.job_run_details` | 운영 DB와 무관 |
 | DB 커넥션 대기 | 앱 pool 지표·DB 연결 수·긴 트랜잭션 | 연결 강제 종료·DB 재시작은 별도 승인 |
 | 오류 로그 급증 | 시간대·서비스·오류 유형을 제한해 조회 | 원본 로그를 Discord로 복사하지 않음 |
 | 백업 실패/오래됨 | 운영 데이터 VM의 `/srv/ject/backup-status/last.json`, 백업 unit 로그, 객체 manifest | 성공 파일 존재와 복원 가능성은 별도. 복구 절차는 [BACKUP.md](../BACKUP.md). 오래된 백업 임의 삭제 금지 |
@@ -36,7 +41,7 @@
 
 ## 알림 경로와 사각지대
 
-- 실제 적용 확인: Grafana 13.2.4, 기본 34개와 선택 7개(Redis 4·개발 FE 1·release 1·팀 Grafana 1)로 규칙 41개(2026-12-22 확인), 이메일 relay·Discord receiver2개. 각 운영 규칙 자체의 실장애 발동 시험까지 완료한 것은 아니다.
+- 실제 적용 확인: Grafana 13.2.4, 기본 41개와 선택 7개(Redis 4·개발 FE 1·release 1·팀 Grafana 1)로 규칙 48개(2026-12-22 확인), 이메일 relay·Discord receiver2개. 각 운영 규칙 자체의 실장애 발동 시험까지 완료한 것은 아니다.
 - 기존 경로는 Grafana → 개발 VM relay → OCI Notifications → 이메일이다.
 - Discord 공식 integration을 병행한다. 11/07 별도 합성규칙의 발생·복구 메시지를 팀 서버상태 채널에서 모두 확인하고 임시규칙은 제거했다. 메시지의 localhost Grafana 링크는 관리자 SSH 터널을 연 상태에서 사용한다.
 - 개발 VM/Grafana가 멈추면 위 경로가 멈춘다. OCI 직접 VM 알람 → ACTIVE 이메일 구독이 별도 경로다.
@@ -126,7 +131,7 @@ warn 로그(환율 조회 실패, 영수증 인식 실패 등)는 화면에만 �
 
 ```sh
 systemctl status ject-demo-watch                                 # 상시 감시 상태
-sudo /opt/ject/bin/ject-demo-watch --until 2026-12-19T19:00      # 테스트 감시 켜기
+sudo /opt/ject/bin/ject-demo-watch --until <YYYY-MM-DDTHH:MM>      # 테스트 감시 켜기
 sudo /opt/ject/bin/ject-demo-watch --until now                   # 바로 끝내기
 sudo /opt/ject/bin/ject-demo-watch --replay 24 --save            # 서비스가 50분 넘게 꺼져 있었을 때 지난 24시간 채우기. AI 분석까지 하려면 --ai
 ```

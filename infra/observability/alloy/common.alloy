@@ -116,6 +116,12 @@ loki.source.docker "compose" {
 // SSH 로그인 기록은 접속 IP가 실려 있어, Tailscale은 양이 많아(10분 100줄대) 모으지 않는다.
 loki.relabel "journal" {
   forward_to = []
+  // 컨테이너 로그는 loki.source.docker가 모은다. journald에 있는 같은 줄을 두 번 보내지 않는다.
+  rule {
+    source_labels = ["__journal_syslog_identifier"]
+    regex         = "ject-container\\..*"
+    action        = "drop"
+  }
   rule {
     source_labels = ["__journal__systemd_unit", "__journal__transport", "__journal_syslog_identifier", "__journal_unit"]
     separator     = ";"

@@ -1,25 +1,19 @@
 # 앱 배포 연결
 
 앱 저장소는 검사 작업과 Dockerfile을 관리하고, 이 저장소의 공통 워크플로로 이미지를 빌드·배포한다.
-공통 워크플로는 다른 저장소에서 호출할 때만 실행된다. 실제 BE·FE 앱 연결은 준비 중이다.
+공통 워크플로는 다른 저장소에서 호출할 때만 실행된다. BE와 FE 모두 연결돼 있어 `develop`에 병합하면 개발 서버에 자동 배포되고, 운영은 수동으로 승격한다.
 
-## 1. 앱 저장소에 맞출 것 (`Billit-5th-Server` develop `569d8a6`, 2026-10-26 기준)
+## 1. 앱 저장소가 지켜야 할 것
 
-| 항목 | 지금 앱 저장소 | 배포에 필요한 것 / 상태 |
+| 항목 | BE (`Billit-5th-Server`) | FE (`Billit-5th-Client`) |
 | --- | --- | --- |
-| Dockerfile | 없음 | ARM64 이미지, `HEALTHCHECK`(/healthz), 루트가 아닌 사용자(UID 65532), 포트 8080. **준비한 변경(아래)에 포함** |
-| 상태 확인 | 없음(Actuator 의존성 없음) | 앱 포트의 `/healthz`(생존)·`/readyz`(DB·Redis 연결, 200/503). `ject-deploy`와 Nginx가 `/readyz`를 본다. **준비한 변경에 포함** |
-| 지표 | 없음 | 관리 포트 8081의 `/actuator/prometheus`. 없으면 「앱 지표 끊김」 알림이 계속 뜬다. **준비한 변경에 포함** |
-| 프로필 | `local`·`dev`·`prod`(+`test`) | Compose를 개발 `SPRING_PROFILES_ACTIVE=dev`, 운영 `prod`로 맞췄다(10/26, 서버 반영 전) |
-| DB 접속값 | `DB_URL`·`DB_USERNAME`·`DB_PASSWORD`(기본값 없음) | `setup-secrets.sh`가 env 파일에 넣는다. 기존 서버 env 재생성은 반영 때 |
-| Redis | `REDIS_HOST`·`REDIS_PORT`·`REDIS_USERNAME`·`REDIS_PASSWORD`·`REDIS_SSL_ENABLED`(모두 기본값 없음) | `setup-secrets.sh`가 넣도록 고쳤다(사용자 `default`, SSL 끔, 10/26). 기존 서버 env 재생성은 반영 때 |
-| 파일 저장소 | `STORAGE_ENABLED`(기본 false)·`STORAGE_S3_*` | 접근 키를 만들기 전까지 끈다 |
-| API 문서 | 개발만 켬: `/swagger-ui.html`, `/api-docs/**`, `/scalar/**` | 개발 게이트웨이가 Basic 인증, 운영 Nginx는 막는다(10/26 경로 추가) |
-| **DB 마이그레이션** | `db/migration`이 비어 있는데 연습용 엔티티(`learning_stocks`·`learning_reservations`)가 있다 | `ddl-auto: validate`라 **개발·운영에서 앱이 시작되지 않는다.** 마이그레이션을 추가하거나 연습 모듈을 빼야 한다(BE) |
-| CI | `lint.yml`·`test.yml`(PR, `main` push) | CD는 준비한 `cd.yml`(develop push → 검사 → 빌드 → 개발 배포, 운영은 수동) |
-| 개발 서버 자원 | — | 개발 BE `cpus: 0.30`, 메모리 1,024MiB에서 실제 앱 기동 93초(10/26 로컬 측정, 배포 대기 180초 안) |
-
-준비한 변경: 인프라 담당이 로컬에 둔 앱 저장소 브랜치(커밋 1개: `build.gradle.kts`·네 프로필 yml·`Dockerfile`·`.dockerignore`·`.github/workflows/cd.yml`·`docs/operations/configuration.md`). 로컬에서 ARM64 이미지 빌드, `/healthz`·`/readyz`(Redis 중지 시 503 → 복구 시 200)·8081 지표·정상 종료를 확인했다. 앱 저장소에 올리는 시점과 방법은 BE 리더와 정한다. `cd.yml`의 자동 배포는 저장소 변수 `CD_ENABLED=true`일 때만 돌아, Environments 설정 전에 들어가도 develop push에서 아무 일도 하지 않는다.
+| 이미지 | ARM64, 루트가 아닌 사용자, `HEALTHCHECK` | 같음 |
+| 포트 | 앱 8080, 관리 8081 | 3000 |
+| 준비 상태 | `/readyz`(DB·Redis 연결, 200 또는 503) | `/healthz` |
+| 지표 | 8081의 `/actuator/prometheus`. 없으면 「앱 지표 끊김」 경보가 온다 | 없음 |
+| 예약 작업 | `APP_SCHEDULING_ENABLED=false`이면 끈다 | 해당 없음 |
+| 환경 | `SPRING_PROFILES_ACTIVE`는 개발 `dev`, 운영 `prod`. 접속값은 `setup-secrets.sh`가 env 파일에 넣는다 | Compose가 `SITE_URL`을 넣는다. 환경별 값을 빌드에 고정하지 않는다 |
+| 배포 스위치 | 저장소 변수 `CD_ENABLED=true`일 때만 자동 배포한다 | 같음 |
 
 ## 2. 필요한 권한 (조직 관리자·저장소 관리자에게 요청)
 
@@ -42,7 +36,7 @@
 | `deploy-via-bastion.yml` | Infra의 `.github/workflows/deploy-via-bastion.yml` | `workflow_call`로만 실행하는 공통 배포·롤백 |
 | `ci-cd.yml` | 각 앱 저장소의 `.github/workflows/cd.yml` 등 | 호출 예시. `check`는 해당 앱의 검사로 연결 |
 
-`ci-cd.yml`은 공개된 공통 워크플로 커밋 SHA로 고정했다. 실제 앱의 호출 검증은 배포 연결 시 수행한다. 공통 코드를 고친 뒤 각 앱의 참조 SHA를 갱신해야 반영된다.
+`ci-cd.yml`은 공개된 공통 워크플로 커밋 SHA로 고정했다. BE와 FE의 `cd.yml`이 이 방식으로 배포하고 있다. 공통 코드를 고친 뒤 각 앱의 참조 SHA를 갱신해야 반영된다.
 빌드 입력은 `context`, `dockerfile`, `image_name`, `extra_build_args`이며, FE 웹은 `image_name: ject-fe`, 배포 입력 `service: fe`를 사용한다. BE는 `ject-be`, `service: be`다.
 비밀값과 `development`·`production` 환경의 승인·변수는 **호출하는 앱 저장소**에 둔다. 공통 배포 호출에는 `secrets: inherit`와 필요한 `permissions`를 전달한다.
 

@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 앱·Nginx 로그 (Loki) | 7일 | Grafana Explore에서 의심 기간을 조회해 결과를 내려받는다. 7일이 지나면 자동 삭제된다. |
 | 로그인 기록 `login_history` | 3개월 | 아래 SQL로 의심 계정과 IP를 뽑아 파일로 저장한다. |
-| 운영 DB 백업 (`ject-db-backups` 버킷) | 7일 | OCI 콘솔에서 사고 직전 날짜의 백업 객체를 내려받아 따로 보관한다. |
+| 운영 DB 백업 (`ject-db-backups` 버킷) | 7일 | OCI 콘솔에서 사고 전후의 `postgres/prod/`, 사고 전 마지막 `base/prod/<system id>/`와 그 뒤의 `wal/prod/<system id>/`를 모두 내려받아 따로 보관한다. |
 | 배포 기록 | 계속 | 운영 앱 VM `/srv/ject/app/deploy-history.jsonl`, `sudo ject-deploy status prod` |
 
 ```sql
@@ -39,7 +39,7 @@ ORDER BY occurred_at DESC;
 for h in ject-dev ject-prod-app ject-prod-data; do ssh <관리자 계정>@$h "sudo ject-user lock <username>"; done
 ```
 
-Tailscale 관리 콘솔에서 해당 사용자와 기기를 제거한다. GitHub 조직 권한과 Grafana 계정도 회수한다.
+Tailscale 관리 콘솔에서 해당 사용자와 기기를 제거한다. 운영 데이터 VM에서 `sudo ject-db-person lock <username>`으로 운영 DB 계정도 잠근다. GitHub 조직 권한을 회수하고, 팀 Grafana는 공유 `admin` 계정이므로 비밀번호를 바꾼다.
 
 ### 모든 로그인 세션 종료
 
@@ -65,8 +65,8 @@ WHERE revoked_at IS NULL;
 
 ### DB·Redis 비밀번호 교체
 
-1. 운영 데이터 VM에서 PostgreSQL 관리자 계정으로 `ALTER ROLE ject_app PASSWORD '<새 값>';`을 실행한다.
-2. Redis는 `/srv/ject/secrets/redis.conf`의 `requirepass`와 `/srv/ject/secrets/redis_password`(컨테이너 상태 확인이 읽음)를 같은 새 값으로 바꾸고, `docker compose -p ject-prod-data -f /opt/ject/compose/prod-data.yaml --env-file /srv/ject/data.env up -d --force-recreate --wait redis`로 다시 만든다. Redis 관측 전용 계정을 쓰고 있으면 그 비밀번호는 [Redis 지표 수집](observability/redis-README.md)을 따른다.
+1. 운영 데이터 VM에서 `sudo docker exec -it ject-prod-data-postgres-1 psql -U ject_admin -d postgres -c "SET log_statement = 'none'" -c '\password ject_app'`을 실행해 새 값을 입력한다. `ALTER ROLE ... PASSWORD`를 직접 쓰면 비밀번호가 PostgreSQL 로그와 1년 보관하는 접속 기록에 남는다. `/srv/ject/secrets/pg_app_password`도 같은 값으로 바꾼다.
+2. Redis는 `/srv/ject/secrets/redis.conf`의 `requirepass`와 `/srv/ject/secrets/redis_password`(컨테이너 상태 확인이 읽음)를 같은 새 값으로 바꾸고, `sudo docker compose -p ject-prod-data -f /opt/ject/compose/prod-data.yaml --env-file /srv/ject/data.env up -d --force-recreate --wait redis`로 다시 만든다. Redis 관측 전용 계정을 쓰고 있으면 그 비밀번호는 [Redis 지표 수집](observability/redis-README.md)을 따른다.
 3. 운영 앱 VM에서 새 값을 앱 env에 반영한다. 표준입력 한 줄로 넘기며 값은 화면에 남기지 않는다.
    ```sh
    printf '%s %s\n' "$NEW_PG" "$NEW_REDIS" | sudo setup-secrets.sh prod-app-env <데이터 VM 사설 IP>
@@ -79,6 +79,10 @@ WHERE revoked_at IS NULL;
 | --- | --- | --- |
 | Apple 로그인 키 | Apple Developer > Keys | 키를 폐기하고 새로 만든 뒤 `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY_BASE64` 교체 |
 | Kakao 앱 키 | Kakao Developers > 앱 키 | 재발급 후 `KAKAO_NATIVE_APP_KEY` 교체(앱도 새 키로 배포 필요) |
+| Kakao Admin 키 | Kakao Developers > 앱 키 | 재발급 후 `KAKAO_ADMIN_KEY` 교체 |
+| Gemini API 키 | Google AI Studio > API 키 | 새로 만들어 `GEMINI_API_KEY`를 바꾼 뒤 옛 키 삭제 |
+| 배포 SSH 키 | GitHub Environments `JECT_DEPLOY_SSH_KEY`, 서버 `deploy` 계정 | 새 키를 등록하고 서버 `deploy` 계정의 `authorized_keys`에서 옛 공개키 삭제 |
+| Discord 웹훅 | Discord 채널 설정 > 연동 | 웹훅을 지우고 새로 만들어 개발 VM `/srv/ject/secrets`와 Grafana 수신처 교체 |
 | CI 배포 키 | OCI IAM `ject-ci-dev-bot`, `ject-ci-prod-bot` | 해당 API 키 삭제 후 새로 만들어 GitHub Environments 비밀값 교체 |
 | 오브젝트 스토리지 키 | OCI IAM 고객 비밀 키 | 삭제 후 새로 만들어 `STORAGE_S3_*` 교체 |
 
@@ -112,14 +116,14 @@ OCI 콘솔 도움말(?) > Create a Support request에서 Service Request로 접�
 | --- | --- | --- |
 | 서버 계정 | 3대에서 `sudo ject-user list` | 지금 팀원 계정만 있고, 나간 사람은 잠겨 있다 |
 | 사설망 | Tailscale 관리 콘솔의 사용자·기기 목록 | 쓰지 않는 기기와 나간 사용자가 없다 |
-| 공개 포트 | OCI NSG 규칙, 운영 앱 서버 외부에서 `nc -vz <공인 IP> 22 5432 6379` | 80·443만 열려 있다 |
+| 공개 포트 | OCI NSG 규칙, 운영 앱 서버 외부에서 `for p in 22 80 443 5432 6379; do nc -vz -w 3 <공인 IP> $p; done` | 80·443만 열려 있다 |
 | 보안 업데이트 | 3대에서 `cat /var/run/reboot-required` 유무, `apt list --upgradable` | 재부팅 대기와 밀린 보안 업데이트가 없다 |
-| 백업·복원 | Grafana 「JECT 개요」 백업·복원, `/srv/ject/backup-status/last-success.json` | 최근 백업 성공, 최근 8일 안에 복원 시험 성공 |
-| 로그 보관 | Grafana Explore에서 8일 전 로그 조회 | 7일 지난 로그가 없다 |
+| 백업·복원 | Grafana 「JECT 개요」 백업·복원, `/srv/ject/backup-status/`의 `last-success.json`, `base-last-success.json`, `pitr-last.json` | 최근 백업과 전체 복사본 성공, 최근 8일 안에 복원·시점 복구 시험 성공 |
+| 로그 보관 | Grafana Explore에서 8일 전 로그 조회, 3대에서 `sudo journalctl -o short-iso --no-pager \| head -1` | 7일 지난 로그가 없다 |
 | 로그인 기록 | 운영 DB `SELECT min(occurred_at) FROM login_history` | 3개월보다 오래된 기록이 없다 |
 | 인증서 | Grafana 인증서 만료 패널 | 만료까지 14일 넘게 남았다 |
 | 비밀값 | `/srv/ject/secrets` 파일 권한, GitHub Environments 비밀값 목록 | 파일은 0400·0600이고, 쓰지 않는 비밀값이 없다 |
-| 모니터링 계정 | Grafana 사용자 목록 | 지금 팀원 계정만 있다 |
+| 모니터링 계정 | 팀 Grafana `admin` 비밀번호를 아는 사람 | 나간 팀원이 있으면 비밀번호를 바꿨다 |
 | 저장소 권한 | GitHub 조직·저장소 접근자 목록 | 팀원만 쓰기 권한이 있다 |
 
 점검 결과와 고친 항목은 날짜와 함께 남긴다.

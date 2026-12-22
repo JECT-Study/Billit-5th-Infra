@@ -9,7 +9,7 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | --- | --- |
 | `oci/` | OpenTofu: Compartment `JECT`, VCN(10.20.0.0/16)·공개/데이터/개발 서브넷·IGW·NAT·Service GW, 역할별 NSG, Bastion, VM 3대(A1 1 OCPU/6GB/50GB, Ubuntu 24.04 aarch64), 예약 공인 IP, 비공개 버킷 5개(업로드 2, DB 백업, 접속 기록, 상태 파일 사본), 인스턴스 주체 정책, `ject-developers` 그룹 정책 |
 | `cloud-init/` | 관리자 계정만 만드는 최소 부트스트랩 |
-| `scripts/bootstrap-host.sh` | Docker Engine·Compose, 로그 순환(10m×3), journald 제한, 무인 보안 업데이트(자동 재부팅 없음), 디렉터리, `deploy` 계정, SSH 비밀번호 금지 |
+| `scripts/bootstrap-host.sh` | Docker Engine·Compose, 로그 순환(10m×3), 서비스 컨테이너 로그 7일 보관(journald), 무인 보안 업데이트(자동 재부팅 없음), 디렉터리, `deploy` 계정, SSH 비밀번호 금지 |
 | `scripts/install-role.sh` | 역할별 스크립트·Compose·systemd 설치 |
 | `scripts/setup-secrets.sh` | 서버 안에서 비밀값 생성(출력 안 함, 덮어쓰지 않음) |
 | `scripts/ject-deploy` | 앱 배포·롤백·상태: flock으로 환경별 순차 배포(최대 600초 대기), digest 고정, 허용 레지스트리, 디스크 확인, healthcheck+readiness+Nginx 경유 확인, 실패 시 이전 이미지 자동 복구, 이력 기록 |
@@ -20,7 +20,7 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | `scripts/ject-pg-restore` | 운영 DB를 백업으로 되돌리는 도구. 목표 시간과 절차는 [BACKUP.md](BACKUP.md) |
 | `scripts/ject-cert` | Let's Encrypt 발급·갱신(webroot), 갱신 시에만 Nginx 재적용 |
 | `scripts/ject-domain` | 서비스 주소 확인(`show`)·발급 시험(`check`)·전환(`switch`). 옛 이름은 남긴다 |
-| `scripts/ject-deploy` (무중단) | BE와 FE는 새 이미지의 예비 앱(`be-standby`, `fe-standby`)을 먼저 띄워 준비를 확인하고, 같은 이름(`be`, `fe`)으로 요청을 나눠 받게 한 뒤 본 컨테이너를 교체하고 예비 앱을 지운다. BE 예비 앱은 예약 작업을 끈다(`APP_SCHEDULING_ENABLED=false`). 본 앱을 교체하는 약 2분 동안 시작할 예정이던 예약 작업은 건너뛰고 다음 시각에 돈다. 하루 한 번 도는 정리 작업 시각(03:00~03:55 KST)에는 배포하지 않는다. BE는 켜진 직후 첫 응답이 6초 넘게 걸리므로, 앱 포트를 컨테이너 밖에서 거절하도록 닫고 서버 안에서 먼저 호출해 응답이 빨라진 뒤 연다. 닫힌 동안 Nginx는 다른 앱으로 요청을 보낸다. 켜지는 앱의 CPU 우선순위는 열릴 때까지 4분의 1로 낮춰, 요청을 받는 앱이 CPU를 먼저 쓴다. 새 이미지가 준비되지 않으면 동작 중인 앱을 건드리지 않는다. 배포는 기동 시간의 약 2배가 걸린다(개발 약 5분). 두 앱이 잠시 함께 돌므로 DB 변경(Flyway)은 이전 버전 앱이 계속 동작할 수 있게 만든다. 컬럼 삭제와 이름 변경은 그 컬럼을 쓰지 않는 버전을 먼저 배포하고 다음 배포에서 한다. `deploy.conf`의 `ZERO_DOWNTIME=0`이면 예전처럼 바로 교체한다. `DNS_SETTLE`(기본 12초)·`STANDBY_HOLD`(기본 30초)로 대기 시간을 바꾼다. |
+| `scripts/ject-deploy` (무중단) | BE와 FE는 새 이미지의 예비 앱(`be-standby`, `fe-standby`)을 먼저 띄워 준비를 확인하고, 같은 이름(`be`, `fe`)으로 요청을 나눠 받게 한 뒤 본 컨테이너를 교체하고 예비 앱을 지운다. BE 예비 앱은 예약 작업을 끈다(`APP_SCHEDULING_ENABLED=false`). 본 앱을 교체하는 약 2분 동안 시작할 예정이던 예약 작업은 건너뛰고 다음 시각에 돈다. 하루 한 번 도는 정리 작업 시각(03:00~03:55 KST)에는 배포를 피한다. 자동으로 막지는 않는다. BE는 켜진 직후 첫 응답이 6초 넘게 걸리므로, 앱 포트를 컨테이너 밖에서 거절하도록 닫고 서버 안에서 먼저 호출해 응답이 빨라진 뒤 연다. 닫힌 동안 Nginx는 다른 앱으로 요청을 보낸다. 켜지는 앱의 CPU 우선순위는 열릴 때까지 4분의 1로 낮춰, 요청을 받는 앱이 CPU를 먼저 쓴다. 새 이미지가 준비되지 않으면 동작 중인 앱을 건드리지 않는다. 배포는 기동 시간의 약 2배가 걸린다(개발 약 5분). 두 앱이 잠시 함께 돌므로 DB 변경(Flyway)은 이전 버전 앱이 계속 동작할 수 있게 만든다. 컬럼 삭제와 이름 변경은 그 컬럼을 쓰지 않는 버전을 먼저 배포하고 다음 배포에서 한다. `deploy.conf`의 `ZERO_DOWNTIME=0`이면 예전처럼 바로 교체한다. `DNS_SETTLE`(기본 12초)·`STANDBY_HOLD`(기본 30초)로 대기 시간을 바꾼다. |
 | `scripts/ject-host-metrics` + `systemd/ject-host-metrics.{service,timer}` | 3대 공통. 1분마다 컨테이너(재시작 횟수·메모리 부족 종료·상태 확인·메모리·CPU)와 PostgreSQL(연결 수·최대 연결·가장 오래된 트랜잭션·잠금 대기·DB 크기·롤백·교착) 지표를 `/var/lib/ject/textfile/ject_host.prom`에 쓴다. 기존 서버에는 스크립트와 unit 2개를 복사하고 `systemctl enable --now ject-host-metrics.timer`만 실행한다. |
 | `scripts/render-nginx.sh` | 인증서 유무에 따라 Nginx 설정 생성. 관리 경로(/actuator 등) 차단, 쿼리 문자열 없는 JSON 접근 로그 |
 | `scripts/ject-release` | 개발 VM의 release(시험) 환경 켜기·끄기(`up`·`down`·`status`) |

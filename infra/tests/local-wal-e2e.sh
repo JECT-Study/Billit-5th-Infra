@@ -109,7 +109,7 @@ check "매시 백업의 결과 기록과 섞이지 않음" bash -c "! grep -qs p
 CMD="$(grep -o 'JECT_BACKUP_CONF=.*' /tmp/pitr.log || echo false)"
 OUT="$(env ${CMD/ject-pg-restore/$B/ject-pg-restore} 2>&1)" && ok "운영 DB에 넣기(전체 $(( $(date +%s)-T0 ))초)" || { bad "운영 DB에 넣기"; echo "$OUT" | tail; }
 check "지운 행 $N개가 돌아옴" [ "$(Q ject 'SELECT count(*) FROM trip')" = "$N" ]
-check "되돌린 뒤 탈퇴한 회원 ID 출력" grep -qx 'REWITHDRAW_MEMBER_IDS=2' <<<"$OUT"
+check "되돌린 뒤 탈퇴한 회원 ID 출력" grep -qE '^REWITHDRAW_MEMBER_IDS=2@[0-9T:-]+Z$' <<<"$OUT"
 
 echo "== 받는 쪽 멈춤 =="
 sleep 1; AT="$(TZ=Asia/Seoul date '+%F %T+09')"; sleep 2; Q ject "INSERT INTO trip(name) VALUES ('after-at')"; Q postgres 'SELECT pg_switch_wal()' >/dev/null; until_ 20 bash -c "! find $LIVE -type f ! -name '*.partial' | grep -q ."

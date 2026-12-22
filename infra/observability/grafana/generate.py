@@ -163,7 +163,7 @@ RULES = {
              f"{HOST} 접속 기록 업로드 {VAL}시간째 성공 없음(999는 지표 없음)",
              "매일 00:30 KST 업로드가 돌지 않았거나 실패했습니다. 해당 서버: journalctl -u ject-access-log-ship. "
              "고친 뒤 sudo ject-access-log-ship <빠진 날짜>로 그날치를 올리세요(infra/access/README.md 「접속 기록과 분기 점검」). "
-             "서버 journald는 약 5주만 남습니다."),
+             "서버 로그는 7일만 남습니다."),
     ],
     "ject-restore-freshness": [
         rule("ject-restore-test-stale", "주간 복원 시험 오래됨 또는 지표 누락",

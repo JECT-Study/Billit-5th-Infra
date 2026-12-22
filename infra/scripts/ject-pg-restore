@@ -96,9 +96,8 @@ if [ "$(psqlq "$OLD_DB" "SELECT to_regclass('public.member') IS NOT NULL")" = t 
   IDS="$(psqlq "$OLD_DB" "SELECT string_agg(id::text, ',' ORDER BY id) FROM public.member WHERE withdrawn_at >= '$SINCE'")"
   if [ -n "$IDS" ]; then
     # 복원한 DB는 회원 ID를 다시 발급한다. 앱은 이 시각 뒤에 가입한 회원을 건너뛴다.
-    echo "백업 뒤 탈퇴한 회원이 있다. 아래 두 줄을 운영 앱 VM의 prod-be-auth.env에 넣어 다시 탈퇴 처리한다:"
-    echo "REWITHDRAW_MEMBER_IDS=$IDS"
-    echo "REWITHDRAW_RESTORED_AT=$(date -u +%FT%TZ)"
+    echo "백업 뒤 탈퇴한 회원이 있다. 아래 줄을 고치지 말고 운영 앱 VM의 prod-be-auth.env에 넣어 다시 탈퇴 처리한다:"
+    echo "REWITHDRAW_MEMBER_IDS=$IDS@$(date -u +%FT%TZ)"
   else
     echo "백업 뒤 탈퇴한 회원: 없음"
   fi

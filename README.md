@@ -453,7 +453,7 @@ colima ssh -- sudo bash "$PWD/infra/tests/local-wal-e2e.sh"
 colima ssh -- sudo bash "$PWD/infra/tests/local-obs-e2e.sh"
 ```
 
-2026-12-22 배포·백업 통합 시험 63개, WAL·PITR 통합 시험 53개 항목을 모두 통과했습니다.
+2026-12-22 배포·백업 통합 시험 62개, WAL·PITR 통합 시험 53개 항목을 모두 통과했습니다.
 
 ## 13. 일반적인 방식과 비교, 한계
 

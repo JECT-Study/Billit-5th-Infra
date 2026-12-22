@@ -52,14 +52,20 @@ else
 fi
 systemctl enable --now docker >/dev/null
 
-# ---- journald 용량 제한 ----------------------------------------------------------
+# ---- 로그 보관: 서비스 컨테이너 로그는 journald에 두고 7일 안에 지운다(개인정보 정책서) ----
+# 하루 단위 파일을 6일 뒤 지우므로 가장 오래된 줄도 7일을 넘지 않는다.
 install -d /etc/systemd/journald.conf.d
 cat > /etc/systemd/journald.conf.d/ject.conf <<'CONF'
 [Journal]
-SystemMaxUse=500M
-MaxRetentionSec=14day
+SystemMaxUse=1G
+MaxFileSec=1day
+MaxRetentionSec=6day
+RateLimitBurst=50000
 CONF
 systemctl restart systemd-journald
+# rsyslog는 journal을 /var/log/syslog에 5주간 따로 남긴다. 컨테이너 로그는 그 사본에서 뺀다.
+printf ':syslogtag, startswith, "ject-container." stop\n' > /etc/rsyslog.d/10-ject-containers.conf
+systemctl restart rsyslog
 
 # ---- 무인 보안 업데이트: 자동 재부팅은 하지 않는다 ------------------------------
 cat > /etc/apt/apt.conf.d/52ject-unattended <<'CONF'
