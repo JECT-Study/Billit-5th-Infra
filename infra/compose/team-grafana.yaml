@@ -58,8 +58,8 @@ services:
       timeout: 5s
       start_period: 90s
     logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "2"}
+      driver: journald
+      options: { tag: "ject-container.{{.Name}}" }
   # 내부 Grafana만 사용하는 소켓 릴레이. VM의 TCP 리스너나 방화벽 예외가 필요 없다.
   team-query-proxy:
     image: nginx:1.30.6-alpine
@@ -76,8 +76,8 @@ services:
       timeout: 5s
       retries: 3
     logging:
-      driver: json-file
-      options: {max-size: "5m", max-file: "2"}
+      driver: journald
+      options: { tag: "ject-container.{{.Name}}" }
   # BE 조직 데이터소스만 인증 가능한 읽기 전용 프록시. 원본 네트워크는 Grafana에 연결하지 않는다.
   team-be-read:
     image: nginx:1.30.6-alpine
@@ -89,8 +89,8 @@ services:
       - /etc/ject/team-grafana/be-read.htpasswd:/etc/nginx/team-be.htpasswd:ro
     networks: [status, ject-obs-net, traces]
     logging:
-      driver: json-file
-      options: {max-size: "5m", max-file: "2"}
+      driver: journald
+      options: { tag: "ject-container.{{.Name}}" }
 
 volumes:
   team-data:

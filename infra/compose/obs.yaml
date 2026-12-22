@@ -81,7 +81,10 @@ services:
       - /srv/ject/observability/grafana:/var/lib/grafana
       - /etc/ject/grafana/provisioning:/etc/grafana/provisioning:ro
       - /etc/ject/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    logging: *logging
+    # 로그인 기록에 접속 IP가 있어 7일 안에 지운다.
+    logging:
+      driver: journald
+      options: { tag: "ject-container.{{.Name}}" }
 
   # 운영 VM Alloy의 쓰기 전용 입구(메트릭 9090 /api/v1/write, 로그 3100 /loki/api/v1/push). 사설 IP에만 바인딩, NSG로 운영 VM만.
   obs-gateway:
