@@ -72,7 +72,7 @@ Redis에는 서비스 데이터가 없어 백업하지 않는다.
 
 ## DB 백업에 없는 것
 
-- 서버 비밀값(`/srv/ject/secrets`): 운영 앱 VM을 잃으면 `AUTH_TOKEN_ENCRYPTION_KEY`를 되찾을 수 없어 저장된 Apple 토큰을 풀지 못한다. 관리자가 서버 밖 안전한 곳에 사본을 둔다. `JWT_SECRET`은 새로 만들어도 되고, 그러면 모든 회원이 다시 로그인한다.
+- 서버 비밀값(`/srv/ject/secrets`): 운영 앱 VM을 잃으면 `AUTH_TOKEN_ENCRYPTION_KEY`를 되찾을 수 없어 저장된 Apple 토큰을 풀지 못한다. 관리자가 팀 비밀번호 관리자에 운영 `prod-be-auth.env` 사본을 두고, 값을 바꿀 때마다 함께 고친다. `JWT_SECRET`은 새로 만들어도 되고, 그러면 모든 회원이 다시 로그인한다.
 - 업로드 파일(`ject-prod-uploads`): 사본을 두지 않는다. 버킷 자체가 여러 장치에 복제된다. 실수로 지운 프로필 이미지는 되돌리지 못한다.
 
 ## 훈련 기록
