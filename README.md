@@ -84,8 +84,8 @@ OCI(Oracle Cloud Infrastructure) 무료 한도 안의 ARM64 서버 3대로 운�
 
 - 서버와 공인 IP에는 `prevent_destroy`를 걸어 실수로 지우지 못하게 했습니다. 부트 볼륨도 서버를 지울 때 남깁니다.
 - State 파일은 저장소에 올리지 않고, versioning을 켠 비공개 버킷에 사본을 둡니다.
-- 서버 안의 설정은 두 단계입니다. cloud-init은 관리자 계정만 만들고, [`bootstrap-host.sh`](infra/scripts/bootstrap-host.sh)와 [`install-role.sh`](infra/scripts/install-role.sh)가 Docker, 로그 용량 제한, 보안 업데이트, 역할별 스크립트를 설치합니다. 두 스크립트는 여러 번 실행해도 결과가 같습니다(idempotent).
-- Docker는 `live-restore`를 켜서 데몬을 재시작해도 컨테이너가 계속 돕니다. 컨테이너 로그는 10MB 파일 3개까지 남깁니다.
+- 서버 안의 설정은 두 단계입니다. cloud-init은 관리자 계정만 만들고, [`bootstrap-host.sh`](infra/scripts/bootstrap-host.sh)와 [`install-role.sh`](infra/scripts/install-role.sh)가 Docker, 로그 보관 기간, 보안 업데이트, 역할별 스크립트를 설치합니다. 두 스크립트는 여러 번 실행해도 결과가 같습니다(idempotent).
+- Docker는 `live-restore`를 켜서 데몬을 재시작해도 컨테이너가 계속 돕니다. 앱, Nginx, DB, Redis와 Grafana의 로그 원본은 systemd journal에 저장하고 7일 안에 지웁니다. 개인정보가 없는 수집 도구와 WAL 수신기의 로그는 10MB 파일 3개까지 남깁니다.
 
 ### 버킷
 
@@ -345,7 +345,7 @@ Prometheus는 보통 대상 서버에 접속해 metrics를 가져옵니다(pull)
 
 ### Logs: Loki
 
-Alloy가 모든 컨테이너의 출력과 systemd 로그(백업, 배포, 커널의 메모리 부족 기록 등)를 모읍니다. 보관 기간은 7일이고, 개발 서버의 앱 활동 기록과 AI 오류 분석 기록만 90일입니다.
+Alloy가 모든 컨테이너의 출력과 systemd 로그(백업, 배포, 커널의 메모리 부족 기록 등)를 모읍니다. Loki의 보관 기간은 서버의 로그 원본과 같은 7일이고, 개발 서버의 앱 활동 기록과 AI 오류 분석 기록만 90일입니다.
 
 - **민감 정보를 두 번 막습니다.** 먼저 앱이 남기지 않고, 그래도 새어 나온 값은 Alloy가 masking합니다. 대상은 토큰, 비밀번호, 쿠키, JWT, 이메일, 전화번호, 카드 번호, Nginx 로그의 접속 IP, 초대 코드입니다. 영수증 원문이 들어간 줄은 통째로 버립니다.
 - **Label은 값의 종류가 적은(low cardinality) 것만 씁니다**(`host`, `env`, `service`, `container`, `level`, `unit`). 회원 ID나 요청 ID를 label로 쓰면 Loki의 index가 급격히 커집니다.
