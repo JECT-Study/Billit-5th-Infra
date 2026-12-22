@@ -66,7 +66,7 @@ prod-app)
 prod-data)
   install_access_log_ship
   install -m 0755 "$SRC/scripts/ject-db-person" /opt/ject/bin/
-  install -m 0755 "$SRC/scripts/ject-pg-backup" "$SRC/scripts/ject-pg-restore-test" /opt/ject/bin/
+  install -m 0755 "$SRC/scripts/ject-pg-backup" "$SRC/scripts/ject-pg-restore-test" "$SRC/scripts/ject-pg-restore" /opt/ject/bin/
   install -m 0644 "$SRC/compose/prod-data.yaml" /opt/ject/compose/
   install -m 0755 "$SRC/compose/initdb/10-app-role.sh" /opt/ject/compose/initdb/
   install -m 0755 "$SRC/scripts/ject-backup-metrics" /opt/ject/bin/

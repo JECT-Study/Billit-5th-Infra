@@ -29,8 +29,8 @@ def fixture():
     case('지표 없음', '1x3', None, 1)
     case('미실행 0', '1x3', '0x3', 1)
     case('미래 시각', '1x3', '1000x3', 1)
-    case('정확히32일 허용', '1x33', '86400x33', 0, '1d', '33d')
-    case('32일1초 초과', '1x33', '86399x33', 1, '1d', '33d')
+    case('정확히8일 허용', '1x9', '86400x9', 0, '1d', '9d')
+    case('8일1초 초과', '1x9', '86399x9', 1, '1d', '9d')
     case('표본 오래됨', '1x4', '100x1', 1, '1m', '4m')
     case('VM down 중복 억제', '0x3', None, 0)
     case('VM 없음 중복 억제', None, None, 0)
@@ -43,8 +43,7 @@ class RestoreFreshnessTests(unittest.TestCase):
     def test_warning_hold_and_limit_are_explicit(self):
         self.assertEqual(RULE['for'], '5m')
         self.assertEqual(RULE['labels']['severity'], 'warning')
-        self.assertIn('32 * 86400', EXPR)
-        self.assertIn('정확한 월별 실행기한 감시는 아니며', RULE['annotations']['description'])
+        self.assertIn('8 * 86400', EXPR)
 
     def test_scope_and_fixture_coverage(self):
         self.assertIn('unless on(host)', EXPR)

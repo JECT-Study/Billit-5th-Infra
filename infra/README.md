@@ -13,11 +13,12 @@ Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
 | `scripts/install-role.sh` | 역할별 스크립트·Compose·systemd 설치 |
 | `scripts/setup-secrets.sh` | 서버 안에서 비밀값 생성(출력 안 함, 덮어쓰지 않음) |
 | `scripts/ject-deploy` | 앱 배포·롤백·상태: flock으로 환경별 순차 배포(최대 600초 대기), digest 고정, 허용 레지스트리, 디스크 확인, healthcheck+readiness+Nginx 경유 확인, 실패 시 이전 이미지 자동 복구, 이력 기록 |
-| `scripts/ject-pg-backup` | 운영 DB 일일 백업(04:00 KST) → `ject-db-backups` 버킷, 체크섬·행 수 MANIFEST, 성공 7개 보존, 실패 시 기존 보존 |
-| `scripts/ject-pg-restore-test` | 버킷 백업을 격리 임시 컨테이너(--network none)에 복원해 행 수 비교(매월 1일) |
+| `scripts/ject-pg-backup` | 운영 DB 백업(매시 5분) → `ject-db-backups` 버킷, 체크섬·행 수 MANIFEST, 7일 보존(최근 성공 7개는 항상 남김), 실패 시 기존 보존 |
+| `scripts/ject-pg-restore-test` | 버킷 백업을 격리 임시 컨테이너(--network none)에 복원해 행 수 비교(매주 일요일) |
+| `scripts/ject-pg-restore` | 운영 DB를 백업으로 되돌리는 도구. 목표 시간과 절차는 [BACKUP.md](BACKUP.md) |
 | `scripts/ject-cert` | Let's Encrypt 발급·갱신(webroot), 갱신 시에만 Nginx 재적용 |
 | `scripts/ject-domain` | 서비스 주소 확인(`show`)·발급 시험(`check`)·전환(`switch`). 옛 이름은 남긴다 |
-| `scripts/ject-deploy` (무중단) | BE는 새 이미지의 예비 앱(`be-standby`)을 먼저 띄워 준비를 확인하고, 같은 이름(`be`)으로 요청을 나눠 받게 한 뒤 본 컨테이너를 교체하고 예비 앱을 지운다. 새 이미지가 준비되지 않으면 동작 중인 앱을 건드리지 않는다. 배포는 기동 시간의 약 2배가 걸린다(개발 약 5분). 두 앱이 잠시 함께 돌므로 DB 변경(Flyway)은 이전 버전 앱이 계속 동작할 수 있게 만든다. `deploy.conf`의 `ZERO_DOWNTIME=0`이면 예전처럼 바로 교체한다. `DNS_SETTLE`(기본 12초)·`STANDBY_HOLD`(기본 30초)로 대기 시간을 바꾼다. |
+| `scripts/ject-deploy` (무중단) | BE와 FE는 새 이미지의 예비 앱(`be-standby`, `fe-standby`)을 먼저 띄워 준비를 확인하고, 같은 이름(`be`, `fe`)으로 요청을 나눠 받게 한 뒤 본 컨테이너를 교체하고 예비 앱을 지운다. BE 예비 앱은 예약 작업을 끈다(`APP_SCHEDULING_ENABLED=false`). 새 이미지가 준비되지 않으면 동작 중인 앱을 건드리지 않는다. 배포는 기동 시간의 약 2배가 걸린다(개발 약 5분). 두 앱이 잠시 함께 돌므로 DB 변경(Flyway)은 이전 버전 앱이 계속 동작할 수 있게 만든다. 컬럼 삭제와 이름 변경은 그 컬럼을 쓰지 않는 버전을 먼저 배포하고 다음 배포에서 한다. `deploy.conf`의 `ZERO_DOWNTIME=0`이면 예전처럼 바로 교체한다. `DNS_SETTLE`(기본 12초)·`STANDBY_HOLD`(기본 30초)로 대기 시간을 바꾼다. |
 | `scripts/ject-host-metrics` + `systemd/ject-host-metrics.{service,timer}` | 3대 공통. 1분마다 컨테이너(재시작 횟수·메모리 부족 종료·상태 확인·메모리·CPU)와 PostgreSQL(연결 수·최대 연결·가장 오래된 트랜잭션·잠금 대기·DB 크기·롤백·교착) 지표를 `/var/lib/ject/textfile/ject_host.prom`에 쓴다. 기존 서버에는 스크립트와 unit 2개를 복사하고 `systemctl enable --now ject-host-metrics.timer`만 실행한다. |
 | `scripts/render-nginx.sh` | 인증서 유무에 따라 Nginx 설정 생성. 관리 경로(/actuator 등) 차단, 쿼리 문자열 없는 JSON 접근 로그 |
 | `scripts/ject-release` | 개발 VM의 release(시험) 환경 켜기·끄기(`up`·`down`·`status`) |
@@ -116,7 +117,7 @@ sudo ject-release reset                   # 끄고 release 데이터를 지운�
   - 「JECT 앱」: 앱 상태·버전, Nginx 접근 로그 기준 요청·4xx/5xx·p95·많이 들어온 경로, 개발 FE, 운영 스모크 앱, Spring Boot(HTTP·JVM·Hikari). 운영 Spring Boot 지표는 첫 운영 배포 전까지 비어 있다.
   - 「JECT 로그」: 서비스별 줄 수, 오류로 보이는 로그(관측 도구 제외), Nginx 상태 코드, 로그 수준(앱 JSON 로그), 로그 본문, systemd 작업.
   규칙·대시보드는 `observability/grafana/generate.py`로 생성하고, 해당 파일만 백업·교체한 뒤 Grafana를 재시작한다(대시보드만 바꿀 때는 `POST /api/admin/provisioning/dashboards/reload`로 충분). 기존 서버에 `install-role.sh`를 다시 실행하면 선택 수신처·대시보드·Alloy 설정이 지워질 수 있으므로 관측 변경에 사용하지 않는다.
-- 기본 알림 규칙 20개: 서버 지표 끊김·디스크 80/90%·메모리 15%·CPU 85%, 백업 실패·26시간 성공 없음·복원 시험 실패, 접속 기록 업로드 26시간 성공 없음, 공인 주소 실패·인증서 14일,
+- 기본 알림 규칙 20개: 서버 지표 끊김·디스크 80/90%·메모리 15%·CPU 85%, 백업 실패·2시간 30분 성공 없음·복원 시험 실패, 접속 기록 업로드 26시간 성공 없음, 공인 주소 실패·인증서 14일,
   앱 지표 끊김·5xx 5%·p95 1초·DB 커넥션 대기·운영 오류 로그, 관측도구 누락·지표 전송 실패·로그 폐기·복원 시험 오래됨. OCI 알람: VM 응답 없음(5분)·메모리 90%(10분).
 - 설치 순서(개발 VM): `setup-secrets.sh obs` → `PROBE_PROD_URL=… PROBE_DEV_URL=… setup-secrets.sh obs-env dev dev <개발 IP>` →
   `/etc/ject/alert-relay.env`에 `ALERT_TOPIC_ID=$(tofu output -raw alert_topic_id)` → `docker compose -p ject-obs -f obs.yaml --env-file /etc/ject/host.env up -d` →

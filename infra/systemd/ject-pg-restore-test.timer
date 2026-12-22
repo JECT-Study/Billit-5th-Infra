@@ -1,8 +1,8 @@
 [Unit]
-Description=JECT 백업 복원 시험 (매월 1일 05:00 KST)
+Description=JECT 백업 복원 시험 (매주 일요일 05:20 KST)
 
 [Timer]
-OnCalendar=*-*-01 05:00:00 Asia/Seoul
+OnCalendar=Sun *-*-* 05:20:00 Asia/Seoul
 Persistent=true
 Unit=ject-pg-restore-test.service
 

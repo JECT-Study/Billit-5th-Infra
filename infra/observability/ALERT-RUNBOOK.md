@@ -20,9 +20,9 @@
 | HTTP 5xx/응답 지연 | 요청량과 오류량, 성공/실패 응답시간, 최근 배포·의존성 | 소량 트래픽 비율만으로 전체 장애 단정 금지 |
 | DB 커넥션 대기 | 앱 pool 지표·DB 연결 수·긴 트랜잭션 | 연결 강제 종료·DB 재시작은 별도 승인 |
 | 오류 로그 급증 | 시간대·서비스·오류 유형을 제한해 조회 | 원본 로그를 Discord로 복사하지 않음 |
-| 백업 실패/오래됨 | 운영 데이터 VM의 `/srv/ject/backup-status/last.json`, 백업 unit 로그, 객체 manifest | 성공 파일 존재와 복원 가능성은 별도. 오래된 백업 임의 삭제 금지 |
+| 백업 실패/오래됨 | 운영 데이터 VM의 `/srv/ject/backup-status/last.json`, 백업 unit 로그, 객체 manifest | 성공 파일 존재와 복원 가능성은 별도. 복구 절차는 [BACKUP.md](../BACKUP.md). 오래된 백업 임의 삭제 금지 |
 | 접속 기록 업로드 오래됨 | 해당 운영 서버의 `journalctl -u ject-access-log-ship`, timer, textfile 지표, 버킷의 최신 날짜 | 빠진 날짜는 `ject-access-log-ship <날짜>`로 다시 올림. 올라간 파일은 덮어쓰거나 지우지 않음 |
-| 복원 실행 오래됨/지표 누락 | prod-data의 timer·restore-last.json·textfile 수집 확인. 32일 초과·누락·미래 시각·180초 이상 오래된 표본 감시 | 정확한 월별 마감 감시는 아님. 최근 실행만으로 성공 판정 금지, 운영 DB 복원 금지 |
+| 복원 실행 오래됨/지표 누락 | prod-data의 timer·restore-last.json·textfile 수집 확인. 8일 초과·누락·미래 시각·180초 이상 오래된 표본 감시 | 최근 실행만으로 성공 판정 금지, 운영 DB 복원 금지 |
 | Grafana·개발 서버 응답 없음(`ject-obs-watch`) | 개발 VM 접속, `docker ps`의 `ject-obs-*`, OCI 콘솔 인스턴스 상태 | 이 알림은 Grafana 밖에서 온다. 그동안 다른 Grafana 경보는 오지 않았을 수 있으니 복구 뒤 대시보드로 빈 구간을 확인 |
 | OCI 알람(`ject-oci-alarm-watch`) | OCI 콘솔의 알람·인스턴스 상태, 해당 서버 접속 | 같은 알람이 메일로도 온다. 서버 응답 없음이면 재시작 전에 원인과 복구 계획 확인 |
 | 관측 구성요소 중단 | 개발 VM의 Grafana·Loki·Prometheus 상태와 수집 시각 확인 | Grafana 전체 중단은 자기 경보로 발송 불가. OCI 독립 알람 확인 |

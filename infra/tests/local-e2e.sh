@@ -72,6 +72,32 @@ echo "== 복원 시험 =="
 /opt/ject/bin/ject-pg-restore-test latest
 check "복원 성공 기록" grep -q '"result":"success"' /srv/ject/backup-status/restore-last.json
 check "복원 컨테이너 정리" bash -c "! docker ps -a --format '{{.Names}}' | grep -qx ject-restore-test"
+echo "== 운영 DB 되돌리기 =="
+Q() { docker exec ject-prod-data-postgres-1 psql -U ject_admin -d "$1" -Atqc "$2"; }
+Q ject "CREATE TABLE member(id bigint primary key, withdrawn_at timestamptz); INSERT INTO member VALUES (1, NULL), (2, NULL); ALTER TABLE member OWNER TO ject_app"
+sleep 1; /opt/ject/bin/ject-pg-backup >/dev/null; sleep 1
+ACL=$(Q postgres "SELECT datdba::regrole || datacl::text FROM pg_database WHERE datname='ject'")
+Q ject "DELETE FROM trip; UPDATE member SET withdrawn_at = now() WHERE id = 2"   # 사고와 백업 뒤 탈퇴
+if /opt/ject/bin/ject-pg-restore latest >/dev/null 2>&1; then bad "--confirm 없이 운영 DB를 바꿈"; else ok "--confirm 없으면 거부"; fi
+docker exec -d ject-prod-data-postgres-1 psql -U ject_admin -d ject -c "SELECT pg_sleep(6)"; sleep 1
+if /opt/ject/bin/ject-pg-restore latest --confirm >/dev/null 2>&1; then bad "접속 중인 DB를 바꿈"; else ok "앱이 접속 중이면 거부"; fi
+sleep 7
+OUT=$(/opt/ject/bin/ject-pg-restore latest --confirm) && ok "운영 DB 되돌리기 실행" || bad "운영 DB 되돌리기"
+echo "$OUT" | tail -n 3
+check "사고 전 행 수로 복구" bash -c "[ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d ject -Atqc 'select count(*) from trip') = 123 ]"
+check "DB 소유자와 권한 유지" [ "$(Q postgres "SELECT datdba::regrole || datacl::text FROM pg_database WHERE datname='ject'")" = "$ACL" ]
+check "앱 역할로 다시 쓰기" docker run --rm --network host -e PGPASSWORD="$APP_PW" postgres:17.11-bookworm psql -h "$HOST_IP" -U ject_app -d ject -v ON_ERROR_STOP=1 -c "UPDATE trip SET name=name"
+check "백업 뒤 탈퇴한 회원만 출력" bash -c "echo '$OUT' | grep -q '다시 탈퇴 처리해야 함): 2$'"
+check "이전 DB 보존" bash -c "[ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d postgres -Atqc \"select count(*) from pg_database where datname like 'ject_before_%'\") = 1 ]"
+# 격리 검증은 통과하지만 운영에는 없는 역할이 소유한 테이블이면 이름을 바꾼 뒤에 실패한다. 원래 DB로 돌아와야 한다.
+Q ject "CREATE ROLE e2e_gone; CREATE TABLE gone(id int); ALTER TABLE gone OWNER TO e2e_gone"
+sleep 1; /opt/ject/bin/ject-pg-backup >/dev/null
+Q ject "DROP TABLE gone; DROP ROLE e2e_gone; DELETE FROM trip WHERE id > 100"
+if /opt/ject/bin/ject-pg-restore latest --confirm >/dev/null 2>&1; then bad "실패한 복원이 성공으로 보고됨"; else ok "복원 도중 실패 감지"; fi
+check "실패하면 원래 DB로 되돌림" bash -c "tail -n1 /srv/ject/backup-status/live-restore-history.jsonl | grep -q '\"result\":\"reverted\"' && [ \$(docker exec ject-prod-data-postgres-1 psql -U ject_admin -d ject -Atqc 'select count(*) from trip') = 100 ]"
+Q ject "INSERT INTO trip(name) SELECT 'trip'||g FROM generate_series(1,23) g"; sleep 1; /opt/ject/bin/ject-pg-backup >/dev/null
+for db in $(Q postgres "SELECT datname FROM pg_database WHERE datname LIKE 'ject_before_%'"); do Q postgres "DROP DATABASE $db"; done
+
 # 손상 감지: 덤프 1바이트 변조 → 체크섬 실패여야 함
 LATEST=$(ls "$FAKE_OCI_ROOT/ject-db-backups/postgres/prod" | sort | tail -1)
 for f in "$FAKE_OCI_ROOT/ject-db-backups/postgres/prod/$LATEST"/*.dump; do printf 'x' >> "$f"; done
@@ -125,6 +151,19 @@ check "롤백 후 v1" bash -c "curl -fsS http://127.0.0.1/version | grep -qx v1"
 if /opt/ject/bin/ject-deploy rollback prod be e2e 2>/dev/null; then
   curl -fsS http://127.0.0.1/version | grep -qx v3 && bad "두 번째 롤백이 버린 v3로 돌아감" || ok "두 번째 롤백이 v3로 돌아가지 않음"
 else ok "두 번째 롤백: 되돌릴 다른 이미지 없음으로 거부"; fi
+echo "== FE 무중단 교체 =="
+grep -q '^PROD_FE_UPSTREAM=' /srv/ject/app/edge.env || echo 'PROD_FE_UPSTREAM=fe:3000' >> /srv/ject/app/edge.env
+bash /opt/ject/bin/render-nginx.sh edge
+docker exec ject-edge-nginx-1 nginx -s reload; sleep 2
+/opt/ject/bin/ject-deploy deploy prod fe "$V1" e2e && ok "FE 첫 배포" || bad "FE 첫 배포"
+( n=0; f=0; while [ ! -e /tmp/e2e-stop ]; do n=$((n+1)); curl -fsS -m 3 -o /dev/null http://127.0.0.1/healthz || f=$((f+1)); sleep 0.05; done; echo "$n $f" > /tmp/e2e-probe ) &
+PROBE=$!
+/opt/ject/bin/ject-deploy deploy prod fe "$V3" e2e && ok "FE 두 번째 배포" || bad "FE 두 번째 배포"
+touch /tmp/e2e-stop; wait "$PROBE"; rm -f /tmp/e2e-stop
+read -r PROBE_N PROBE_F < /tmp/e2e-probe
+check "FE 배포 중 요청 실패 없음(${PROBE_N}건 중 ${PROBE_F}건 실패)" bash -c "[ $PROBE_N -gt 20 ] && [ $PROBE_F -eq 0 ]"
+check "FE 배포 뒤 예비 앱이 남지 않음" bash -c "! docker ps -a --format '{{.Names}}' | grep -q fe-standby"
+check "FE 새 이미지 적용" bash -c "[ \"\$(docker inspect -f '{{.Config.Image}}' ject-prod-fe-1)\" = '$V3' ]"
 check "관리 경로 우회 차단(/v3/api-docs.yaml)" bash -c "[ \$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/v3/api-docs.yaml) = 404 ]"
 check "경로 매개변수 우회 차단(;)" bash -c "[ \$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1/actuator;x/env') = 400 ]"
 check "DB 초기화 로그에 비밀번호 없음" bash -c "! docker logs ject-prod-data-postgres-1 2>&1 | grep -qF \"\$(cat /srv/ject/secrets/pg_app_password)\""

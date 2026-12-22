@@ -402,11 +402,11 @@
        },
        {
         "color": "orange",
-        "value": 90000
+        "value": 5400
        },
        {
         "color": "red",
-        "value": 93600
+        "value": 9000
        }
       ]
      },
@@ -431,11 +431,11 @@
     "wideLayout": true,
     "showPercentChange": false
    },
-   "description": "운영 DB는 매일 04:00 KST에 백업합니다. 26시간을 넘으면 경보가 울립니다."
+   "description": "운영 DB는 매시 5분에 백업합니다. 2시간 30분을 넘으면 경보가 울립니다."
   },
   {
    "type": "stat",
-   "title": "월간 복원 시험",
+   "title": "주간 복원 시험",
    "id": 6,
    "gridPos": {
     "x": 21,
@@ -512,7 +512,7 @@
     "wideLayout": true,
     "showPercentChange": false
    },
-   "description": "매월 1일 05:00 KST에 백업을 격리 환경에 복원해 봅니다."
+   "description": "매주 일요일 05:20 KST에 백업을 격리 환경에 복원해 봅니다."
   },
   {
    "type": "alertlist",
@@ -1892,7 +1892,7 @@
        },
        {
         "color": "orange",
-        "value": 2764800
+        "value": 691200
        }
       ]
      },
@@ -1917,7 +1917,7 @@
     "wideLayout": true,
     "showPercentChange": false
    },
-   "description": "매월 1일 실행. 32일을 넘으면 경보가 울립니다. 최근 실행은 복원 성공 증거가 아니니 결과와 같이 봅니다."
+   "description": "매주 일요일 실행. 8일을 넘으면 경보가 울립니다. 최근 실행은 복원 성공 증거가 아니니 결과와 같이 봅니다."
   },
   {
    "type": "text",

@@ -92,20 +92,20 @@ RULES = {
     ],
     "ject-backup": [
         rule("ject-backup-failed", "운영 DB 백업 실패",
-             '1 - ject_backup_last_run_success', "gt", 0, "0s", "critical",
+             '1 - ject_backup_last_run_success', "gt", 0, "0s", "warning",
              "운영 DB 백업이 실패했습니다",
              "운영 데이터 VM: sudo cat /srv/ject/backup-status/last.json, journalctl -u ject-pg-backup. "
              "고친 뒤 sudo systemctl start ject-pg-backup 으로 다시 실행하세요."),
-        rule("ject-backup-stale", "운영 DB 백업 26시간 넘게 성공 없음",
+        rule("ject-backup-stale", "운영 DB 백업 2시간 30분 넘게 성공 없음",
              # 지표가 아예 없을 때(999)는 운영 데이터 VM이 보일 때만 울린다(VM·수집기가 죽은 경우는 「서버 지표 끊김」이 맡는다 — 중복 방지)
              '((time() - ject_backup_last_success_timestamp_seconds) / 3600) or on() '
              '(999 * (absent(ject_backup_last_success_timestamp_seconds) and on() (count(last_over_time(up{job="node", host="prod-data"}[2m]) == 1) > 0)))',
-             "gt", 26, "0s", "critical",
+             "gt", 2.5, "0s", "critical",
              f"마지막 백업 성공 후 {VAL}시간(999는 백업 지표 없음)",
-             "매일 04:00 KST 백업이 돌지 않았거나 실패했습니다. ject-pg-backup.timer와 백업 지표 파일(/var/lib/ject/textfile)을 확인하세요."),
+             "매시 5분 백업이 돌지 않았거나 실패했습니다. 데이터 손실 목표(1시간)를 넘었습니다. ject-pg-backup.timer와 백업 지표 파일(/var/lib/ject/textfile)을 확인하세요."),
         rule("ject-restore-test-failed", "백업 복원 시험 실패",
              '1 - ject_restore_test_last_run_success', "gt", 0, "0s", "critical",
-             "월간 백업 복원 시험이 실패했습니다",
+             "주간 백업 복원 시험이 실패했습니다",
              "운영 데이터 VM: sudo cat /srv/ject/backup-status/restore-last.json, journalctl -u ject-pg-restore-test."),
         rule("ject-dev-pgcron-stale", "개발 DB 가입 중 회원 정리 26시간 넘게 성공 없음",
              'sum(count_over_time({host="dev", project="ject-dev-data", service="postgres"} |= "event=pending_member_expired_deleted" [26h]))',
@@ -127,17 +127,16 @@ RULES = {
              "서버 journald는 약 5주만 남습니다."),
     ],
     "ject-restore-freshness": [
-        rule("ject-restore-test-stale", "월간 복원 시험 오래됨 또는 지표 누락",
+        rule("ject-restore-test-stale", "주간 복원 시험 오래됨 또는 지표 누락",
              '(up{job="node",host="prod-data"} == 1 '
              'and (time() - timestamp(up{job="node",host="prod-data"}) < 180)) '
              'unless on(host) (ject_restore_test_last_run_timestamp_seconds{job="node",host="prod-data"} > 0 '
-             'and (time() - ject_restore_test_last_run_timestamp_seconds{job="node",host="prod-data"} <= 32 * 86400) '
+             'and (time() - ject_restore_test_last_run_timestamp_seconds{job="node",host="prod-data"} <= 8 * 86400) '
              'and (ject_restore_test_last_run_timestamp_seconds{job="node",host="prod-data"} <= time()) '
              'and (time() - timestamp(ject_restore_test_last_run_timestamp_seconds{job="node",host="prod-data"}) < 180))',
              "gt", 0, "5m", "warning",
-             "월간 복원 시험 기록이 오래되었거나 유효한 지표가 없습니다",
-             "초기값: 매월1일05시KST 일정에 대해 최대32일 경과를 감시합니다. "
-             "정확한 월별 실행기한 감시는 아니며 짧은 달에는 탐지가 늦습니다. "
+             "주간 복원 시험 기록이 오래되었거나 유효한 지표가 없습니다",
+             "매주 일요일 05:20 KST 일정에 대해 최대 8일 경과를 감시합니다. "
              "지표 누락·180초 이상 오래된 표본·미래 시각도 경고합니다. "
              "ject-pg-restore-test.timer와 restore-last.json을 읽기 전용으로 확인하세요. "
              "최근 실행은 복원 성공 증거가 아니며 기존 실패 경보를 함께 확인합니다."),
@@ -573,11 +572,11 @@ def overview():
            unit="suffix:일", decimals=0, field={"thresholds": thresholds((None, RED), (14, ORANGE), (30, GREEN))},
            desc="자동 갱신은 만료 30일 전부터 시도합니다. 14일 미만이면 경보가 울립니다. 인증서에 든 이름은 운영 앱 서버에서 sudo ject-domain show로 확인합니다.")
     b.stat("마지막 백업 성공 후", [q('time() - ject_backup_last_success_timestamp_seconds', "경과")], w=4,
-           unit="s", decimals=1, field={"thresholds": thresholds((None, GREEN), (90000, ORANGE), (93600, RED))},
-           desc="운영 DB는 매일 04:00 KST에 백업합니다. 26시간을 넘으면 경보가 울립니다.")
-    b.stat("월간 복원 시험", [q('ject_restore_test_last_run_success', "마지막 결과")], w=3,
+           unit="s", decimals=1, field={"thresholds": thresholds((None, GREEN), (5400, ORANGE), (9000, RED))},
+           desc="운영 DB는 매시 5분에 백업합니다. 2시간 30분을 넘으면 경보가 울립니다.")
+    b.stat("주간 복원 시험", [q('ject_restore_test_last_run_success', "마지막 결과")], w=3,
            field={"mappings": OKFAIL, "color": {"mode": "thresholds"}, "thresholds": thresholds((None, RED), (1, GREEN))},
-           desc="매월 1일 05:00 KST에 백업을 격리 환경에 복원해 봅니다.")
+           desc="매주 일요일 05:20 KST에 백업을 격리 환경에 복원해 봅니다.")
     b.alertlist("지금 울리는 경보", h=4,
                 desc="발생·대기·오류 상태인 Grafana 경보만 보입니다. 비어 있으면 울리는 경보가 없다는 뜻입니다. "
                      "실제 앱 연결 전이라 지표가 없는 경보(수집 없음)는 여기서 뺐습니다.")
@@ -631,8 +630,8 @@ def overview():
     b.stat("마지막 복원 시험", [q('ject_restore_test_last_run_success', "결과")], w=3,
            field={"mappings": OKFAIL, "color": {"mode": "thresholds"}, "thresholds": thresholds((None, RED), (1, GREEN))})
     b.stat("복원 시험 후 경과", [q('time() - ject_restore_test_last_run_timestamp_seconds', "경과")], w=4, unit="s", decimals=1,
-           field={"thresholds": thresholds((None, GREEN), (32 * 86400, ORANGE))},
-           desc="매월 1일 실행. 32일을 넘으면 경보가 울립니다. 최근 실행은 복원 성공 증거가 아니니 결과와 같이 봅니다.")
+           field={"thresholds": thresholds((None, GREEN), (8 * 86400, ORANGE))},
+           desc="매주 일요일 실행. 8일을 넘으면 경보가 울립니다. 최근 실행은 복원 성공 증거가 아니니 결과와 같이 봅니다.")
     b.text("백업 보관", "비공개 Object Storage 버킷에 **최근 7일**을 보관하고, 최신 성공본 7개는 항상 남깁니다"
            "(그래서 '최대 7일 후 반드시 삭제'는 아닙니다). 실패하면 경보가 울리고, 고친 뒤 "
            "`sudo systemctl start ject-pg-backup`으로 다시 실행합니다.", w=24, h=3)

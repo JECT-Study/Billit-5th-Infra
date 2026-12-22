@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# 운영 DB를 백업으로 되돌린다(운영 데이터 VM, root). 절차와 목표 시간은 infra/BACKUP.md.
+#   ject-pg-restore <RUN_ID|latest> --confirm
+# 1) 같은 백업을 격리 컨테이너에 먼저 복원해 검증한다(ject-pg-restore-test). 실패하면 운영 DB를 건드리지 않는다.
+# 2) 앱이 접속 중이면 멈춘다. 앱은 사람이 먼저 내린다.
+# 3) 지금 DB는 지우지 않고 <DB>_before_<시각>으로 이름만 바꾼 뒤 백업을 원래 이름으로 복원한다.
+# 4) 복원이나 행 수 비교가 실패하면 원래 DB로 되돌린다.
+# 5) 백업 뒤에 탈퇴한 회원 ID를 출력한다. 복원으로 되살아나므로 다시 지워야 한다.
+set -euo pipefail
+umask 077
+CONF=/etc/ject/backup.conf
+# shellcheck disable=SC1090
+[ -f "$CONF" ] && . "$CONF"
+BUCKET="${BUCKET:-ject-db-backups}"
+PREFIX="${PREFIX:-postgres/prod}"
+PG_CONTAINER="${PG_CONTAINER:-ject-prod-data-postgres-1}"
+PG_USER="${PG_USER:-ject_admin}"
+APP_DB="${APP_DB:-ject}"
+OCI="${OCI:-/opt/ject/oci-cli/bin/oci}"
+TMP_ROOT="${TMP_ROOT:-/srv/ject/backup-tmp}"
+STATUS_DIR=/srv/ject/backup-status
+[ $# -eq 2 ] && [ "$2" = --confirm ] || { echo "사용법: ject-pg-restore <RUN_ID|latest> --confirm" >&2; exit 2; }
+[[ "$APP_DB" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "DB 이름 형식 오류" >&2; exit 2; }
+
+START=$(date +%s)
+STAMP="$(date -u +%Y%m%dt%H%M%Sz)"
+OLD_DB="${APP_DB}_before_$STAMP"
+WORK="$TMP_ROOT/live-restore-$STAMP"
+RENAMED=0
+oci_() { "$OCI" --auth instance_principal "$@"; }
+psqlq() { docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d "$1" -AtqX -v ON_ERROR_STOP=1 -c "$2"; }
+finish() {
+  local rc=$? result=success
+  if [ $rc -ne 0 ]; then
+    result=failed
+    if [ "$RENAMED" = 1 ]; then
+      echo "복원 실패: 원래 DB로 되돌립니다" >&2
+      if psqlq postgres "DROP DATABASE IF EXISTS $APP_DB WITH (FORCE)" && psqlq postgres "ALTER DATABASE $OLD_DB RENAME TO $APP_DB"; then
+        result=reverted
+      else
+        echo "되돌리기 실패: 원래 데이터는 $OLD_DB 에 있습니다" >&2
+      fi
+    fi
+  fi
+  rm -rf "$WORK"
+  printf '{"run_id":"%s","result":"%s","duration_s":%d,"time":"%s","previous_db":"%s"}\n' \
+    "${RUN_ID:-unknown}" "$result" "$(( $(date +%s) - START ))" "$(date -Iseconds)" "$OLD_DB" | tee -a "$STATUS_DIR/live-restore-history.jsonl"
+  exit $rc
+}
+trap finish EXIT
+
+connected() { psqlq postgres "SELECT count(*) FROM pg_stat_activity WHERE datname='$APP_DB' AND pid <> pg_backend_pid()"; }
+[ "$(connected)" = 0 ] || { echo "앱이 $APP_DB 에 접속 중입니다. 앱을 먼저 내리세요." >&2; exit 1; }
+
+"$(dirname "$0")/ject-pg-restore-test" "$1"
+RUN_ID="$(python3 -c 'import json;print(json.load(open("/srv/ject/backup-status/restore-last.json"))["run_id"])')"
+[[ "$RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
+
+exec 9>/run/lock/ject-pg-backup.lock
+flock -w 3600 9 || { echo "백업/복원 잠금 대기 시간 초과" >&2; exit 1; }
+NAMESPACE="${NAMESPACE:-$(oci_ os ns get --query data --raw-output)}"
+install -d -m 0700 "$WORK"
+oci_ os object bulk-download -ns "$NAMESPACE" -bn "$BUCKET" --prefix "$PREFIX/$RUN_ID/" --download-dir "$WORK" --overwrite >/dev/null
+D="$WORK/$PREFIX/$RUN_ID"
+FILE="$(python3 -I - "$D" "$APP_DB" <<'PY'
+import hashlib, json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+db = next(x for x in json.loads((d / "MANIFEST.json").read_text())["databases"] if x["name"] == sys.argv[2])
+if hashlib.sha256((d / db["file"]).read_bytes()).hexdigest() != db["sha256"]:
+    sys.exit("체크섬 불일치")
+(d / "counts.tsv").write_text("".join(f"{t}\t{n}\n" for t, n in db["tables"].items()))
+print(db["file"])
+PY
+)"
+
+[ "$(connected)" = 0 ] || { echo "앱이 다시 접속했습니다. 앱을 먼저 내리세요." >&2; exit 1; }
+psqlq postgres "ALTER DATABASE $APP_DB RENAME TO $OLD_DB"
+RENAMED=1
+docker exec -i "$PG_CONTAINER" pg_restore -U "$PG_USER" -d template1 --create --exit-on-error < "$D/$FILE"
+while IFS=$'\t' read -r table expected; do
+  got="$(psqlq "$APP_DB" "SELECT count(*) FROM $table" < /dev/null)"
+  [ "$got" = "$expected" ] || { echo "행 수 불일치: $table $got != $expected" >&2; exit 1; }
+done < "$D/counts.tsv"
+RENAMED=0
+
+echo "복원 완료: $RUN_ID → $APP_DB (이전 DB: $OLD_DB)"
+SINCE="${RUN_ID:0:4}-${RUN_ID:4:2}-${RUN_ID:6:2} ${RUN_ID:9:2}:${RUN_ID:11:2}:${RUN_ID:13:2}+00"
+if [ "$(psqlq "$OLD_DB" "SELECT to_regclass('public.member') IS NOT NULL")" = t ]; then
+  echo "백업 뒤 탈퇴한 회원 ID(다시 탈퇴 처리해야 함): $(psqlq "$OLD_DB" "SELECT coalesce(string_agg(id::text, ',' ORDER BY id), '없음') FROM public.member WHERE withdrawn_at >= '$SINCE'")"
+fi

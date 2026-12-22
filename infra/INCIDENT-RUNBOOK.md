@@ -114,7 +114,7 @@ OCI 콘솔 도움말(?) > Create a Support request에서 Service Request로 접�
 | 사설망 | Tailscale 관리 콘솔의 사용자·기기 목록 | 쓰지 않는 기기와 나간 사용자가 없다 |
 | 공개 포트 | OCI NSG 규칙, 운영 앱 서버 외부에서 `nc -vz <공인 IP> 22 5432 6379` | 80·443만 열려 있다 |
 | 보안 업데이트 | 3대에서 `cat /var/run/reboot-required` 유무, `apt list --upgradable` | 재부팅 대기와 밀린 보안 업데이트가 없다 |
-| 백업·복원 | Grafana 「JECT 개요」 백업·복원, `/srv/ject/backup-status/last-success.json` | 최근 백업 성공, 이번 달 복원 시험 성공 |
+| 백업·복원 | Grafana 「JECT 개요」 백업·복원, `/srv/ject/backup-status/last-success.json` | 최근 백업 성공, 최근 8일 안에 복원 시험 성공 |
 | 로그 보관 | Grafana Explore에서 8일 전 로그 조회 | 7일 지난 로그가 없다 |
 | 로그인 기록 | 운영 DB `SELECT min(occurred_at) FROM login_history` | 3개월보다 오래된 기록이 없다 |
 | 인증서 | Grafana 인증서 만료 패널 | 만료까지 14일 넘게 남았다 |

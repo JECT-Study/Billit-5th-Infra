@@ -40,6 +40,7 @@ if ok:
     metric("ject_backup_last_success_bytes", "마지막 성공 백업 크기", ok.get("bytes"))
 if rl:
     metric("ject_restore_test_last_run_timestamp_seconds", "마지막 복원 시험 시각", ts(rl))
+    metric("ject_restore_test_last_duration_seconds", "마지막 복원 시험 소요 시간", rl.get("duration_s"))
     metric("ject_restore_test_last_run_success", "마지막 복원 시험 결과(1 성공, 0 실패)", 1 if rl.get("result") == "success" else 0)
 print("\n".join(out))
 PY

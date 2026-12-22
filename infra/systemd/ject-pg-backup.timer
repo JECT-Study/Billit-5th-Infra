@@ -1,8 +1,8 @@
 [Unit]
-Description=JECT 운영 PostgreSQL 일일 백업 (매일 04:00 KST)
+Description=JECT 운영 PostgreSQL 백업 (매시 5분)
 
 [Timer]
-OnCalendar=*-*-* 04:00:00 Asia/Seoul
+OnCalendar=*-*-* *:05:00
 Persistent=true
 Unit=ject-pg-backup.service
 
