@@ -1,7 +1,7 @@
 # 인프라 운영
 
 Billit 서버의 구성, 설치 절차, 모니터링 설정을 정리한다.
-개발 서버에는 BE·FE 앱이 자동으로 배포되며, 운영 서버 첫 배포는 준비 중이다.
+개발 서버에는 BE·FE 앱이 자동으로 배포되며, 운영 서버에는 BE를 2026-12-23에 처음 배포했고 FE 첫 배포는 준비 중이다.
 
 ## 구성
 
@@ -116,7 +116,7 @@ sudo ject-release reset                   # 끄고 release 데이터를 지운�
   관리자 비밀번호: 개발 VM `sudo cat /srv/ject/secrets/grafana_admin_password`(사용자 `admin`). 팀원 계정은 사람마다 따로 만든다.
 - 대시보드(상단 링크로 서로 이동, 추적 검색은 개발 Tempo):
   - 「JECT 개요」: 한눈에 보기(서버 수집·공인 주소·인증서·백업·복원 시험·울리는 경보), 서버 자원, 백업·복원, 공인 주소 시험, Redis, 관측 도구(접힘).
-  - 「JECT 앱」: 앱 상태·버전, Nginx 접근 로그 기준 요청·4xx/5xx·p95·많이 들어온 경로, 개발 FE, 운영 스모크 앱, Spring Boot(HTTP·JVM·Hikari). 운영 Spring Boot 지표는 첫 운영 배포 전까지 비어 있다.
+  - 「JECT 앱」: 앱 상태·버전, Nginx 접근 로그 기준 요청·4xx/5xx·p95·많이 들어온 경로, 개발 FE, 운영 스모크 앱, Spring Boot(HTTP·JVM·Hikari).
   - 「JECT 로그」: 서비스별 줄 수, 오류로 보이는 로그(관측 도구 제외), Nginx 상태 코드, 로그 수준(앱 JSON 로그), 로그 본문, systemd 작업.
   규칙·대시보드는 `observability/grafana/generate.py`로 생성하고, 해당 파일만 백업·교체한 뒤 Grafana를 재시작한다(대시보드만 바꿀 때는 `POST /api/admin/provisioning/dashboards/reload`로 충분). 기존 서버에 `install-role.sh`를 다시 실행하면 선택 수신처·대시보드·Alloy 설정이 지워질 수 있으므로 관측 변경에 사용하지 않는다.
 - 알림 규칙 48개(기본 41개, 선택 7개: Redis 4·개발 FE 1·release 1·팀 Grafana 1). 기본 규칙의 예: 서버 지표 끊김·디스크 80/90%·메모리 15%·CPU 85%, 백업 실패·2시간 30분 성공 없음·복원 시험 실패, 접속 기록 업로드 26시간 성공 없음, 공인 주소 실패·인증서 14일,
